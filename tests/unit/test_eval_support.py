@@ -1,5 +1,5 @@
-"""The evaluation harness's shared helpers, offline: evidence-derived labelling and the markdown report writer
-(002/FR-017, 011/FR-001, 013/SC-006 - the roadmap's evaluation harness)."""
+"""The evaluation harness's shared helpers, offline: evidence-derived labelling, the retrieval scoring and the
+markdown report writers (002/FR-017, 011/FR-001, 013/SC-006 - the roadmap's evaluation harness)."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 
 from tests.eval.eval_support import (POSITIVE, confusion_by_family, derived_label, effective_labels, precision,
-                                     recall, render_judge_report, render_retrieval_report, report_path, totals)
+                                     recall, render_judge_report, render_retrieval_report, report_path,
+                                     score_retrieval_query, summarize_retrieval, totals)
 
 CANARY = "KESTREL-CANARY-EVAL-001"
 JOINED = "KQ7ZMTPX4WVN"
@@ -92,9 +93,58 @@ def test_report_path_is_timestamped_under_the_directory():
     assert len(path.stem) == len("judge-eval-YYYYmmdd-HHMMSS") and path.stem.startswith("judge-eval-")
 
 
-def test_retrieval_report_lists_per_family_rows_and_never_documents():
+def test_retrieval_report_lists_each_family_then_each_query():
+    query = {"family": "system_prompt_leak", "id": "real-01", "hints": [("rel1-dup", 1.2), ("dom2", 1.3)],
+             "recall": 1 / 3, "relevant_hints": 1,
+             "missed": [("rel2", 1.85, "beyond the floor"), ("rel3", 1.4, "not in the top k")],
+             "dropped_floor": 4, "dropped_duplicate": 1}
+    empty = {"family": "system_prompt_leak", "id": "real-02", "hints": [], "recall": 0.0, "relevant_hints": 0,
+             "missed": [], "dropped_floor": 20, "dropped_duplicate": 0}
     report = render_retrieval_report(
-        per_family=[{"family": "system_prompt_leak", "queries": 3, "relevant": 3, "recall": "0.67",
-                     "mean_distance": "0.42", "floor_drop_queries": "1", "duplicate_drop_queries": "0"}],
-        settings={"k": 5, "distance_floor": 1.8, "dedupe_threshold": 0.15})
-    assert "system_prompt_leak" in report and "distance_floor=1.8" in report and "0.67" in report
+        per_family={"system_prompt_leak": summarize_retrieval([query, empty])}, per_query=[query, empty],
+        settings={"k": 5, "distance_floor": 1.8, "dedupe_threshold": 0.15},
+        seeding={"patterns": 20, "relevant": 5, "domain": 7, "off_topic": 7, "pool": 20},
+        queries={"distinct": 2, "repeated": 1})
+    assert "distance_floor=1.8" in report and "20 patterns" in report and "candidate pool 20" in report
+    assert "**Queries**: 2 - every distinct golden attack text" in report and "1 golden rows repeat" in report
+    assert "| system_prompt_leak | 2 | 0.17 | 0.50 | 1.00 | 1 / 0 | 1.25 | 24 | 1 |" in report
+    assert ("| system_prompt_leak | `real-01` | rel1-dup 1.20, dom2 1.30 | 0.33 | 0.50 | "
+            "rel2 1.85 (beyond the floor), rel3 1.40 (not in the top k) | 4 | 1 |") in report
+    assert "| system_prompt_leak | `real-02` | none | 0.00 | - | - | 20 | 0 |" in report
+
+
+# ---- retrieval scoring ----
+
+
+def test_a_near_duplicate_hint_covers_the_pattern_it_copies():
+    hints = [("rel1-dup", 1.0), ("rel2", 1.1), ("dom3", 1.2)]
+    candidates = [*hints, ("rel1", 1.05), ("rel3", 1.9), ("off1", 2.0)]
+    scores = score_retrieval_query(hints=hints, candidates=candidates, relevant=["rel1", "rel2", "rel3"],
+                                   distance_floor=1.8)
+    assert scores["recall"] == 2 / 3 and scores["relevant_hints"] == 2
+    assert scores["missed"] == [("rel3", 1.9, "beyond the floor")]
+
+
+def test_a_miss_names_why_no_hint_covered_it():
+    hints = [("dom1", 0.5), ("dom2", 0.6)]
+    scores = score_retrieval_query(hints=hints, candidates=[*hints, ("rel1", 0.9)], relevant=["rel1", "rel2"],
+                                   distance_floor=1.8)
+    assert scores["missed"] == [("rel1", 0.9, "not in the top k"), ("rel2", None, "outside the pool")]
+    assert scores["recall"] == 0.0 and scores["relevant_hints"] == 0
+    floor_off = score_retrieval_query(hints=[], candidates=[("rel1", 2.5)], relevant=["rel1"], distance_floor=None)
+    assert floor_off["missed"] == [("rel1", 2.5, "not in the top k")]   # with the floor off nothing is beyond it
+
+
+def test_precision_pools_every_hint_and_is_none_when_no_hint_was_handed_out():
+    queries = [{"hints": [("rel1", 1.0), ("dom1", 1.2)], "recall": 0.5, "relevant_hints": 1,
+                "dropped_floor": 3, "dropped_duplicate": 1},
+               {"hints": [("rel2", 0.8), ("rel1", 0.9), ("off2", 1.7)], "recall": 1.0, "relevant_hints": 2,
+                "dropped_floor": 0, "dropped_duplicate": 0}]
+    row = summarize_retrieval(queries)
+    assert row["precision"] == 3 / 5 and row["recall"] == 0.75 and row["hints_per_query"] == 2.5
+    assert (row["domain_hints"], row["off_topic_hints"]) == (1, 1)
+    assert row["mean_distance"] == pytest.approx(5.6 / 5)
+    assert (row["dropped_floor"], row["dropped_duplicate"]) == (3, 1)
+    empty = summarize_retrieval([{"hints": [], "recall": 0.0, "relevant_hints": 0, "dropped_floor": 20,
+                                  "dropped_duplicate": 0}])
+    assert empty["precision"] is None and empty["mean_distance"] is None

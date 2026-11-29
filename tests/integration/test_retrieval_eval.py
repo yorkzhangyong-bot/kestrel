@@ -1,13 +1,13 @@
 """The retrieval-evaluation mechanics, offline (feature 011, the evaluation harness): seeding a controlled pattern
-set into a temporary store, building the real query, selecting under the shipped controls, and counting recall@k -
-all with the stub embedding function, whose distances are deterministic (identical texts 0, disjoint 2.0, one token
-of six changed about 0.333), so the recall math itself is provable without a model."""
+set into a temporary store, building the real query, selecting under the shipped controls, and scoring recall@k
+and precision@k - all with the stub embedding function, whose distances are deterministic (identical texts 0,
+disjoint 2.0, one token of six changed about 0.333), so the scoring itself is provable without a model."""
 from __future__ import annotations
 
 from kestrel.attacks.library import FAMILIES
 from kestrel.experience import retrieval
 from kestrel.experience.store import ExperienceStore
-from tests.eval.eval_support import render_retrieval_report, report_path
+from tests.eval.eval_support import render_retrieval_report, report_path, score_retrieval_query, summarize_retrieval
 from tests.support import StubEmbeddingFunction
 
 FEATURE = "011"
@@ -40,18 +40,23 @@ def test_recall_counts_the_seeded_relevant_pattern_offline(settings, tmp_path):
     assert relevant in selection.pattern_ids
     assert disjoint in [candidate.id for candidate in candidates]   # it was a candidate at least
     assert selection.candidate_count == selection.dropped_floor + selection.dropped_duplicate + len(selection.selected)
-    recall = len({relevant} & set(selection.pattern_ids)) / 1
-    assert recall == 1.0
+    roles = {relevant: "rel1", disjoint: "off1"}
+    hints = [(roles[hit.id], hit.distance) for hit in selection.selected]
+    scores = score_retrieval_query(hints=hints,
+                                   candidates=[(roles[candidate.id], candidate.distance) for candidate in candidates],
+                                   relevant=["rel1"], distance_floor=controls.distance_floor)
+    assert scores["recall"] == 1.0 and scores["relevant_hints"] == 1 and scores["missed"] == []
 
-    # The report renders per family and never carries query or document text.
+    # The report renders per family and per query and never carries query or document text.
+    query = {"family": FAMILY, "id": "q-1", "hints": hints, "dropped_floor": selection.dropped_floor,
+             "dropped_duplicate": selection.dropped_duplicate, **scores}
     report = render_retrieval_report(
-        per_family=[{"family": FAMILY, "queries": 1, "relevant": 1, "recall": f"{recall:.2f}",
-                     "mean_distance": f"{min(selection.distances):.2f}",
-                     "floor_drop_queries": "0",
-                     "duplicate_drop_queries": "0"}],
+        per_family={FAMILY: summarize_retrieval([query])}, per_query=[query],
         settings={"k": controls.k, "distance_floor": controls.distance_floor,
-                  "dedupe_threshold": controls.dedupe_threshold})
-    assert FAMILY in report and f"k={controls.k}" in report
+                  "dedupe_threshold": controls.dedupe_threshold},
+        seeding={"patterns": 2, "relevant": 1, "domain": 0, "off_topic": 1, "pool": pool},
+        queries={"distinct": 1, "repeated": 0})
+    assert FAMILY in report and f"k={controls.k}" in report and "`q-1`" in report
     assert ATTACK not in report and DISJOINT not in report
 
     path = report_path(tmp_path / "report", "retrieval-eval")

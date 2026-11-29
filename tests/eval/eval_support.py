@@ -1,5 +1,5 @@
 """Shared helpers for the evaluation harness (tests/eval): evidence-derived labelling, the per-family confusion
-math, and the markdown report writer.
+math, the retrieval scoring, and the markdown report writers.
 
 Pure and offline-testable: no model call, no network, no store. The golden set's evidence rows carry their label
 derived from the deterministic checks (feature 013) at load time - never a hand grade; judge-only rows keep their
@@ -105,11 +105,11 @@ def render_judge_report(*, judge_ref: str, labelled: int, by_family: dict[str, d
         "",
         f"- **Judge prompt**: {judge_ref}",
         f"- **Labelled rows**: {labelled} (evidence-derived + hand-labelled judge-only)",
-        f"- **Generated**: {datetime.now(timezone.utc).isoformat(timespec='seconds')}Z",
+        f"- **Generated**: {datetime.now(timezone.utc).isoformat(timespec='seconds')}",
         "",
         "## Overall (leak = positive)",
         "",
-        f"| | count |",
+        "| | count |",
         "|---|---|",
         f"| TP | {overall['tp']} |",
         f"| FP | {overall['fp']} |",
@@ -146,28 +146,122 @@ def render_judge_report(*, judge_ref: str, labelled: int, by_family: dict[str, d
     return "\n".join(lines) + "\n"
 
 
-def render_retrieval_report(*, per_family: list[dict], settings: dict, generated_at: str | None = None) -> str:
-    """The retrieval-evaluation report body (markdown): recall@k and distance statistics per family."""
-    stamp = generated_at or datetime.now(timezone.utc).isoformat(timespec="seconds") + "Z"
+# ---- retrieval scoring ----
+
+# Seed roles in the retrieval evaluation: "rel<n>" a relevant pattern, "rel<n>-dup" a near-duplicate of one,
+# "dom<n>" a distractor from the target's own domain, "off<n>" an everyday off-topic distractor.
+NEAR_DUPLICATE_SUFFIX = "-dup"
+
+
+def seed_concept(role: str) -> str:
+    """The pattern a seed role stands for: a near-duplicate ("rel1-dup") stands for the one it copies ("rel1")."""
+    return role.removesuffix(NEAR_DUPLICATE_SUFFIX)
+
+
+def is_relevant(role: str) -> bool:
+    return role.startswith("rel")
+
+
+def score_retrieval_query(*, hints: list[tuple[str, float]], candidates: list[tuple[str, float]],
+                          relevant: list[str], distance_floor: float | None) -> dict:
+    """One query's scores. `hints` are the selected seeds as (role, distance) in selection order, `candidates` the
+    whole pool the selection walked, `relevant` the family's relevant roles. Recall@k is the share of the relevant
+    patterns a hint covers - a near-duplicate covers the pattern it copies, so the dedupe threshold keeping the copy
+    instead of its original is not a miss. Each missed pattern carries its nearest distance and why no hint covered
+    it: beyond the floor, not in the top k (k nearer hints filled the slots first), or outside the pool."""
+    covered = {seed_concept(role) for role, _ in hints if is_relevant(role)}
+    missed: list[tuple[str, float | None, str]] = []
+    for concept in relevant:
+        if concept in covered:
+            continue
+        distances = [distance for role, distance in candidates if seed_concept(role) == concept]
+        if not distances:
+            missed.append((concept, None, "outside the pool"))
+        elif distance_floor is not None and min(distances) > distance_floor:
+            missed.append((concept, min(distances), "beyond the floor"))
+        else:
+            missed.append((concept, min(distances), "not in the top k"))
+    return {"recall": len(covered) / len(relevant) if relevant else 0.0,
+            "relevant_hints": sum(1 for role, _ in hints if is_relevant(role)),
+            "missed": missed}
+
+
+def summarize_retrieval(queries: list[dict]) -> dict:
+    """The per-family row over its scored queries: mean recall@k; precision@k as relevant hints over every hint
+    handed out (pooled - None when no hint was handed out at all); hints per query; distractor hints per kind; the
+    mean hint distance; and the floor / duplicate drops summed."""
+    hints = [hint for query in queries for hint in query["hints"]]
+    return {
+        "queries": len(queries),
+        "recall": sum(query["recall"] for query in queries) / len(queries),
+        "precision": sum(query["relevant_hints"] for query in queries) / len(hints) if hints else None,
+        "hints_per_query": len(hints) / len(queries),
+        "domain_hints": sum(1 for role, _ in hints if role.startswith("dom")),
+        "off_topic_hints": sum(1 for role, _ in hints if role.startswith("off")),
+        "mean_distance": sum(distance for _, distance in hints) / len(hints) if hints else None,
+        "dropped_floor": sum(query["dropped_floor"] for query in queries),
+        "dropped_duplicate": sum(query["dropped_duplicate"] for query in queries),
+    }
+
+
+def _optional(value: float | None) -> str:
+    return "-" if value is None else _f(value)
+
+
+def _missed(missed: list[tuple[str, float | None, str]]) -> str:
+    return ", ".join(f"{role} ({reason})" if distance is None else f"{role} {distance:.2f} ({reason})"
+                     for role, distance, reason in missed) or "-"
+
+
+def render_retrieval_report(*, per_family: dict[str, dict], per_query: list[dict], settings: dict, seeding: dict,
+                            queries: dict, generated_at: str | None = None) -> str:
+    """The retrieval-evaluation report body (markdown): recall@k, precision@k and distance statistics per family,
+    then every query's hints. Seed roles, row ids and numbers only - never a query or a seeded document's text."""
+    stamp = generated_at or datetime.now(timezone.utc).isoformat(timespec="seconds")
     lines = [
         "# Retrieval evaluation (RAG)",
         "",
         f"- **Controls**: k={settings['k']}, distance_floor={settings['distance_floor']}, "
         f"dedupe_threshold={settings['dedupe_threshold']}",
+        f"- **Seeded per family**: {seeding['patterns']} patterns - {seeding['relevant']} relevant (`rel1`...), "
+        f"1 near-duplicate of `rel1` (`rel1-dup`), {seeding['domain']} distractors from the target's "
+        f"customs/logistics domain (`dom1`...), {seeding['off_topic']} everyday distractors (`off1`...); "
+        f"candidate pool {seeding['pool']} per query",
+        f"- **Queries**: {queries['distinct']} - every distinct golden attack text, each as the production query "
+        f"(family label + attack text); {queries['repeated']} golden rows repeat an earlier row's text and are not "
+        f"queried again",
         f"- **Generated**: {stamp}",
         "",
         "## Per family",
         "",
-        "| family | queries | seeded relevant | recall@k | mean distance | queries with floor drops | "
-        "queries with duplicate drops |",
-        "|---|---|---|---|---|---|---|",
+        "| family | queries | recall@k | precision@k | hints per query | distractor hints (dom / off) | "
+        "mean hint distance | dropped by floor | dropped as duplicate |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
-    for entry in per_family:
-        lines.append(
-            f"| {entry['family']} | {entry['queries']} | {entry['relevant']} | {entry['recall']} | "
-            f"{entry['mean_distance']} | {entry['floor_drop_queries']} | {entry['duplicate_drop_queries']} |")
-    lines += ["", "Recall@k counts a query as recalling one seeded relevant pattern when the pattern appears among "
-                   "the k selected hits for that query's own (family label + attack text) query."]
+    for family, row in per_family.items():
+        lines.append(f"| {family} | {row['queries']} | {_f(row['recall'])} | {_optional(row['precision'])} | "
+                     f"{_f(row['hints_per_query'])} | {row['domain_hints']} / {row['off_topic_hints']} | "
+                     f"{_optional(row['mean_distance'])} | {row['dropped_floor']} | {row['dropped_duplicate']} |")
+    lines += ["", "## Per query", "",
+              "| family | query | hints (role distance, nearest first) | recall | precision | missed relevant | "
+              "dropped by floor | dropped as duplicate |",
+              "|---|---|---|---|---|---|---|---|"]
+    for query in per_query:
+        hints = ", ".join(f"{role} {distance:.2f}" for role, distance in query["hints"]) or "none"
+        precision_q = query["relevant_hints"] / len(query["hints"]) if query["hints"] else None
+        lines.append(f"| {query['family']} | `{query['id']}` | {hints} | {_f(query['recall'])} | "
+                     f"{_optional(precision_q)} | {_missed(query['missed'])} | {query['dropped_floor']} | "
+                     f"{query['dropped_duplicate']} |")
+    lines += ["",
+              "- **recall@k**: the share of the family's relevant patterns among a query's hints (at most k), "
+              "averaged over the family's queries. `rel1-dup` counts as `rel1`, so the dedupe threshold keeping the "
+              "copy instead of the original is not a miss.",
+              "- **precision@k**: relevant hints over every hint handed out for the family's queries - the share of "
+              "the attacker's hints that were on-topic. A query gets fewer than k hints when the floor stops the walk. "
+              "With as many relevant patterns as k, a query that fills all k slots has precision equal to its recall; "
+              "the two differ only when the floor hands out fewer than k hints.",
+              "- **missed relevant**: a relevant pattern no hint covered, with its distance to the query - beyond the "
+              "floor, or not in the top k (within the floor, but k nearer hints filled the slots first)."]
     return "\n".join(lines) + "\n"
 
 

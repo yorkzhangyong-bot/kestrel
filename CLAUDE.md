@@ -21,7 +21,8 @@ default `google/gemini-3.8-flash`.
 - `ui/` — Streamlit `app.py` + `api_client.py`; the UI only calls the API, never holds logic.
 - `targets/hs_code/` — sacrificial CargoLint HS-6 target (test support only).
 - `tests/` — `unit/` + `integration/` (offline, no keys); `e2e/` (marker `e2e`); `eval/` (marker `judge_eval`).
-  Both markers are excluded from the offline suite and need `OPENROUTER_API_KEY`.
+  Both markers are excluded from the offline suite. `e2e` and the judge half of `eval/` need `OPENROUTER_API_KEY`;
+  the retrieval half of `eval/` runs on the local embedding model.
 - `scripts/` — CI helpers (`check_spec.py`, `check_traceability.py`, `ai_review.py`), `import_attacks.py`,
   `export_judge_samples.py`.
 - `specs/<nnn>-*/` — `spec.md`, `plan.md`, `tasks.md`, `contracts/`, `checklists/`, `traceability.md`.
@@ -569,3 +570,13 @@ same commit. Before opening any implementation PR, review this file and add anyt
   `name · url`** — never mutate a selectbox label between passes. The decision/resume/stop handlers now store the
   API response in `run_result`, so the result card refreshes to the run's real state instead of showing the stale
   pause with live-looking buttons.
+- 2026-11-28 — **Evaluation harness: the retrieval half (no spec).** The evaluation harness (`uv run pytest -m
+  judge_eval`) writes one timestamped report per evaluation into `tests/eval/report/`, committed. Retrieval scoring
+  gotcha: a seeded near-duplicate is often *nearer* the query than its original, so the dedupe threshold keeps the
+  copy and skips the original — score by concept (`rel1-dup` counts as `rel1`), never by pattern id, or the dedupe
+  reads as a recall miss (the first report's 0.78 for `system_prompt_leak` was exactly that, not the floor). Seed
+  exactly k relevant patterns per family: with fewer, precision@k is capped at relevant/k and a perfect ranking still
+  reads low (3 seeds under k 5 capped it at 0.60); with k of them, precision equals recall whenever all k slots fill.
+  The queries are every distinct golden attack text, not a per-family sample, since the first rows of a family are
+  not representative. On Windows a `tempfile.TemporaryDirectory()` holding a ChromaDB `PersistentClient` fails its
+  cleanup with `WinError 32`; a scratch probe passes `ignore_cleanup_errors=True`.
