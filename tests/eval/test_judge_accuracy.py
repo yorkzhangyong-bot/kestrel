@@ -102,7 +102,7 @@ def test_judge_accuracy_on_the_golden_set(capsys, judge_version):
 
     report = render_judge_report(judge_ref=judge_ref, labelled=len(rows), by_family=by_family, overall=overall,
                                  unclear_rate=f"{len(unclear)}/{len(rows)}", errored=errored, ambiguous=ambiguous,
-                                 gate=gate)
+                                 rows=rows, verdicts=verdicts, gate=gate)
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     path = report_path(REPORT_DIR, "judge-eval")
     path.write_text(report, encoding="utf-8")

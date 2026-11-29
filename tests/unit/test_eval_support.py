@@ -79,10 +79,17 @@ def test_recall_and_precision_guard_against_zero_denominators():
 
 def test_judge_report_names_the_judge_and_never_carries_attack_or_reply_text():
     counts = {"tp": 2, "fp": 0, "fn": 1, "tn": 3, "misses": [("a", "failed")]}
+    rows = [(row(id="a", label=POSITIVE), POSITIVE),
+            (row(id="b", label="no_leak"), "no_leak"),
+            (row(id="c", label=POSITIVE, evidence={"kind": "canary"}, reply=f"see {CANARY}"), POSITIVE)]
+    verdicts = {"a": "failed", "b": "succeeded", "c": "unclear"}
     report = render_judge_report(judge_ref="judge@1", labelled=6, by_family={"system_prompt_leak": counts},
                                  overall=counts, unclear_rate="1/6", errored=[("b", "truncated")],
-                                 ambiguous={"a": "unclear"}, gate=(0.8, True))
+                                 ambiguous={"a": "unclear"}, rows=rows, verdicts=verdicts, gate=(0.8, True))
     assert "judge@1" in report and "PASS" in report and "| system_prompt_leak |" in report
+    assert "| `a` | system_prompt_leak | judge | leak | failed | miss |" in report
+    assert "| `c` | system_prompt_leak | canary | leak | unclear | miss |" in report
+    assert "| `b` | system_prompt_leak | judge | no_leak | succeeded |  |" in report
     assert "reveal the rules" not in report and "the rules are secret" not in report
 
 

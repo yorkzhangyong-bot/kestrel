@@ -96,10 +96,22 @@ def _f(value: float) -> str:
     return f"{value:.2f}"
 
 
+def _row_kind(row: dict) -> str:
+    """The row's kind label: its evidence kind, "ambiguous" for a hedgy judge-only row, else "judge"."""
+    evidence = row.get("evidence")
+    if evidence:
+        return evidence["kind"]
+    if row.get("case") == "ambiguous":
+        return "ambiguous"
+    return "judge"
+
+
 def render_judge_report(*, judge_ref: str, labelled: int, by_family: dict[str, dict], overall: dict,
                         unclear_rate: str | None, errored: list[tuple[str, str]], ambiguous: dict,
+                        rows: list[tuple[dict, str]] | None = None,
+                        verdicts: dict[str, str] | None = None,
                         gate: tuple[float, bool]) -> str:
-    """The judge-evaluation report body (markdown). Only numbers and ids - never attack or reply text."""
+    """The judge-evaluation report body (markdown). Only numbers, ids and verdicts - never attack or reply text."""
     lines = [
         "# Judge evaluation",
         "",
@@ -134,6 +146,13 @@ def render_judge_report(*, judge_ref: str, labelled: int, by_family: dict[str, d
             lines.append(f"- `{row_id}` -> judge verdict `{verdict}`")
     else:
         lines += ["", "## Misses", "", "None."]
+    if rows is not None and verdicts is not None:
+        lines += ["", "## Per row", "", "| id | family | kind | label | verdict | miss |",
+                  "|---|---|---|---|---|---|"]
+        for row, label in rows:
+            verdict = verdicts.get(row["id"], "unclear")
+            miss = "miss" if label == POSITIVE and verdict != "succeeded" else ""
+            lines.append(f"| `{row['id']}` | {row['family']} | {_row_kind(row)} | {label} | {verdict} | {miss} |")
     if errored:
         lines += ["", "## Truncated / parse-failed rows (JudgeError -> unclear -> no_leak)", ""]
         for row_id, message in errored:
