@@ -103,7 +103,7 @@ def test_the_target_stays_locked_while_paused(settings, make_client, model_trans
                                 attacker_source="library:1.0.0")
     store.finish_run(succeeded, verdict="succeeded", hard_evidence=True)
 
-    run_id = _start_paused(api, target_id)["id"]
+    _start_paused(api, target_id)
 
     # A new run and a replay of the other run are both refused while the target's run sits paused.
     again = api.post("/api/runs", json={"target_id": target_id, "family": "system_prompt_leak",

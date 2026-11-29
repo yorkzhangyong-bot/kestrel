@@ -36,7 +36,6 @@ def test_a_genuinely_paused_run_is_auto_stopped_by_the_same_mechanism(settings, 
 
     # Identical logging: one run.stopped naming the automatic trigger and the elapsed hours, and exactly one
     # run.end - the automatic check opened its own scope around this one stop.
-    seen = {line.event: line for line in store.list_log_lines(run_id)}
     stopped = [line for line in store.list_log_lines(run_id) if line.event == "run.stopped"]
     assert len(stopped) == 1
     flat = stopped[0].record.replace(" ", "")
