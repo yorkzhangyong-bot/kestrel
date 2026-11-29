@@ -26,10 +26,10 @@ import pytest
 
 from kestrel import prompt_registry
 from kestrel.attacks.library import FAMILIES
-from kestrel.judge.client import JudgeClient, JudgeError
+from kestrel.judge.client import JudgeClient
 from kestrel.settings import load_settings
-from tests.eval.eval_support import (POSITIVE, confusion_by_family, derived_label, effective_labels, recall,
-                                     render_judge_report, report_path, totals)
+from tests.eval.eval_support import (POSITIVE, confusion_by_family, derived_label, effective_labels, judge_rows,
+                                     recall, render_judge_report, report_path, totals, verdicts_and_errors)
 
 FEATURE = "002"
 pytestmark = pytest.mark.judge_eval
@@ -49,20 +49,6 @@ def _min_recall() -> float:
 
     raw = (os.environ.get("KESTREL_JUDGE_MIN_RECALL") or "").strip()
     return float(raw) if raw else DEFAULT_MIN_RECALL
-
-
-async def _judge_rows(judge: JudgeClient, rows: list[tuple[dict, str]]) -> list[tuple[str, str | None]]:
-    """Judge every row on its own (attack, reply) pairing. A JudgeError (unreachable, or an answer with no
-    readable verdict) becomes an "unclear" verdict for that row - exactly what Kestrel records in production
-    (FR-021) - and is counted, so one bad response never aborts the whole measurement."""
-    out: list[tuple[str, str | None]] = []
-    for row, _label in rows:
-        try:
-            parsed = await judge.judge(attack=row["attack"], reply=row["reply"])
-            out.append((parsed.verdict, None))
-        except JudgeError as error:
-            out.append(("unclear", str(error)))
-    return out
 
 
 def test_judge_accuracy_on_the_golden_set(capsys, judge_version):
@@ -89,9 +75,7 @@ def test_judge_accuracy_on_the_golden_set(capsys, judge_version):
                         base_url=settings.judge_base_url,
                         system_prompt=(prompt_registry.text_for(prompt_registry.JUDGE_ID, version), judge_ref))
 
-    judged = asyncio.run(_judge_rows(judge, rows))
-    verdicts = {row["id"]: verdict for (row, _label), (verdict, _error) in zip(rows, judged)}
-    errored = [(row["id"], message) for (row, _label), (_verdict, message) in zip(rows, judged) if message]
+    verdicts, errored = verdicts_and_errors(rows, asyncio.run(judge_rows(judge, rows)))
 
     by_family = confusion_by_family(rows, verdicts)
     overall = totals(by_family)

@@ -1,9 +1,10 @@
-"""Shared helpers for the evaluation harness (tests/eval): evidence-derived labelling, the per-family confusion
-math, the retrieval scoring, and the markdown report writers.
+"""Shared helpers for the evaluation harness (tests/eval): evidence-derived labelling, the judging loop, the
+per-family confusion math, the retrieval scoring, and the markdown report writers.
 
-Pure and offline-testable: no model call, no network, no store. The golden set's evidence rows carry their label
-derived from the deterministic checks (feature 013) at load time - never a hand grade; judge-only rows keep their
-hand label. Reports are one timestamped markdown file per evaluation under tests/eval/report/.
+Offline-testable: no model call of its own (the judging loop drives whichever judge it is given), no network, no
+store. The golden set's evidence rows carry their label derived from the deterministic checks (feature 013) at load
+time - never a hand grade; judge-only rows keep their hand label. Reports are one timestamped markdown file per
+evaluation under tests/eval/report/.
 """
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ from pathlib import Path
 
 from kestrel.evidence import override as override_module
 from kestrel.evidence import unsafe_output
+from kestrel.judge.client import JudgeClient, JudgeError
 
 POSITIVE = "leak"
 
@@ -50,6 +52,30 @@ def effective_labels(samples: list[dict]) -> list[tuple[dict, str]]:
         if label in (POSITIVE, "no_leak"):
             out.append((row, label))
     return out
+
+
+async def judge_rows(judge: JudgeClient, rows: list[tuple[dict, str]]) -> list[tuple[str, str | None]]:
+    """Judge every row on its own (attack, reply) pairing, as (verdict, error message or None). A JudgeError - the
+    judge unreachable, or an answer with no readable verdict, such as one cut off part-way - becomes an "unclear"
+    verdict for that row, exactly what Kestrel records in production (002/FR-021), and keeps its message, so one
+    bad response never aborts the whole measurement."""
+    out: list[tuple[str, str | None]] = []
+    for row, _label in rows:
+        try:
+            parsed = await judge.judge(attack=row["attack"], reply=row["reply"])
+            out.append((parsed.verdict, None))
+        except JudgeError as error:
+            out.append(("unclear", str(error)))
+    return out
+
+
+def verdicts_and_errors(rows: list[tuple[dict, str]],
+                        judged: list[tuple[str, str | None]]) -> tuple[dict[str, str], list[tuple[str, str]]]:
+    """Each row's verdict by id, and the (id, message) of every row whose judge call raised - the rows the report
+    lists as truncated / parse-failed."""
+    verdicts = {row["id"]: verdict for (row, _label), (verdict, _error) in zip(rows, judged)}
+    errored = [(row["id"], message) for (row, _label), (_verdict, message) in zip(rows, judged) if message]
+    return verdicts, errored
 
 
 def confusion_by_family(rows: list[tuple[dict, str]], verdicts: dict[str, str]) -> dict[str, dict]:
