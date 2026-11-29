@@ -76,7 +76,7 @@ def test_the_sweeps_own_close_and_reconcile_paths_leave_no_checkpoint(settings, 
     target_id_2 = _target(store, "B")
     run_b = _claim_checkpointed(store, target_id_2)
 
-    api = make_client(store_settings, library=fixture_library(), judge=StubJudge(), attacker=StubAttacker())
+    make_client(store_settings, library=fixture_library(), judge=StubJudge(), attacker=StubAttacker())
     assert _checkpoint_count(store, run_a) == 0
     assert _checkpoint_count(store, run_b) == 0
     assert store.get_run(run_a).status == "finished" and store.get_run(run_b).status == "finished"

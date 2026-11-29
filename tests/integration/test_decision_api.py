@@ -7,7 +7,6 @@ import asyncio
 import dataclasses
 
 import httpx
-import pytest
 
 import kestrel.api.main as main
 from tests.integration.test_approve_node_live import _api, _start_paused

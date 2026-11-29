@@ -59,6 +59,7 @@ jobs:
           if [ "$SPEC_ONLY" = "true" ]; then
             echo "Spec-only PR -> spec-mode requirement check."
             python scripts/check_spec.py 2>&1 | tee qa-traceability.log
+            exit "${PIPESTATUS[0]}"   # the tee pipe would otherwise mask check_spec's exit code
           else
             echo "Implementation PR -> tests-traceability + Spec-PR / spec-change rules."
             python scripts/check_traceability.py 2>&1 | tee qa-traceability.log
@@ -74,6 +75,12 @@ jobs:
   quality:
     needs: classify
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        # An explicit bash runs each step as `bash --noprofile --norc -eo pipefail {0}`. The runner's default is
+        # `bash -e {0}` with no pipefail, so every `<check> 2>&1 | tee -a qa-quality.log` below reported tee's exit
+        # code and a failing ruff, pytest or pip-audit still passed the job.
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:

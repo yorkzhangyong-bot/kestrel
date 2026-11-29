@@ -5,7 +5,6 @@ consecutive repetitions all finish and never collide on `uq_runs_active` (014/FR
 SC-002, SC-003)."""
 import asyncio
 
-import httpx
 from cryptography.fernet import Fernet
 
 from kestrel.experiments.engine import run_experiment
@@ -13,7 +12,7 @@ from kestrel.secrets import Vault
 from kestrel.settings import Settings
 from kestrel.store import TargetStore
 from tests.integration.test_stop_endpoint import _target
-from tests.support import StubAttacker, StubJudge, fixture_library, model_settings, real_attacker, real_judge
+from tests.support import StubAttacker, StubJudge, fixture_library
 
 FEATURE = "014"
 

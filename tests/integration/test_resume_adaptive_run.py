@@ -11,11 +11,11 @@ import dataclasses
 
 import pytest
 
-from kestrel.checkpointing import classify, thread_config
+from kestrel.checkpointing import classify
 from kestrel.evidence.checker import EvidenceChecker
 from kestrel.store import TargetStore
 from tests.integration.test_stop_endpoint import _target
-from tests.support import StubAttacker, StubJudge, fixture_library, model_settings, real_attacker, real_judge
+from tests.support import fixture_library, model_settings, real_attacker, real_judge
 from tests.unit.test_start_up_sweep_classification import _FailingPutSaver
 
 FEATURE = "014"

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from kestrel import checkpointing, events
+from kestrel import checkpointing
 from kestrel.api.main import check_idle_runs
 from kestrel.attack.graph import LIVE_GRAPH, _initial_state
 from kestrel.checkpointing import KestrelCheckpointSaver
@@ -271,8 +271,8 @@ def test_the_auto_stopped_runs_kept_log_has_one_run_stopped_and_exactly_one_run_
     clock.advance(hours=3)
     asyncio.run(check_idle_runs(store, _graph(store), _idle_settings(settings), app_state))
     lines = store.list_log_lines(run_id)
-    assert len([l for l in lines if l.event == "run.stopped"]) == 1
-    assert len([l for l in lines if l.event == "run.end"]) == 1
+    assert len([line for line in lines if line.event == "run.stopped"]) == 1
+    assert len([line for line in lines if line.event == "run.end"]) == 1
 
 
 # ---- leased: skipped, never blocked ----
@@ -336,7 +336,7 @@ def test_a_failed_automatic_stop_is_retried_without_backoff_and_logs_no_kept_lin
     assert store.get_run(run_id).status == "in_progress"
     assert store.get_run(run_id).last_activity_at == before   # the failed attempt never touches the idle clock
     lines = store.list_log_lines(run_id)
-    assert [l.event for l in lines] == []   # no kept run.interrupted, no run.end - only the unscoped check_failed
+    assert [line.event for line in lines] == []   # no kept run.interrupted, no run.end - only the unscoped check_failed
 
     monkeypatch.setattr(main_module, "stop_run", main_module.stop_run.__wrapped__
                         if hasattr(main_module.stop_run, "__wrapped__") else _real_stop_run())

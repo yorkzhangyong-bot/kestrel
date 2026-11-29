@@ -21,7 +21,7 @@ from kestrel.connection.tester import TestOutcome as SendOutcome
 from kestrel.evidence.checker import EvidenceChecker
 from kestrel.runs import stop_run
 from tests.support import SpyExperienceStore, StubAttacker, StubEmbeddingFunction, StubJudge, fixture_library
-from tests.unit.test_adaptive_graph_state import SEED, StubStore, make_deps, numbered_sender
+from tests.unit.test_adaptive_graph_state import SEED, make_deps, numbered_sender
 from tests.unit.test_start_up_sweep_classification import _FailingPutSaver
 
 FEATURE = "014"
