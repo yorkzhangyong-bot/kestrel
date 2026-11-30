@@ -45,8 +45,12 @@ def _enclosing_functions(tree: ast.Module) -> dict[int, str]:
 
 
 def _is_html_call(node: ast.Call) -> bool:
-    """`st.html(...)`, `components.html(...)` and `st.components.v1.html(...)` render HTML without the keyword."""
-    return isinstance(node.func, ast.Attribute) and node.func.attr == "html"
+    """`st.html(...)`, `components.html(...)`, `st.components.v1.html(...)` and `getattr(st, "html")(...)` render
+    HTML without the keyword."""
+    if isinstance(node.func, ast.Attribute) and node.func.attr == "html":
+        return True
+    return (isinstance(node.func, ast.Name) and node.func.id == "getattr" and len(node.args) >= 2
+            and isinstance(node.args[1], ast.Constant) and node.args[1].value == "html")
 
 
 def _enables_html(keyword: ast.keyword) -> bool:
@@ -84,13 +88,19 @@ def test_the_deprecated_full_width_option_appears_nowhere():  # FR-046, SC-006
 
 
 def test_no_html_renderer_is_imported_from_components():  # FR-042
-    """`from streamlit.components.v1 import html as anything` would render HTML under another name."""
+    """`from streamlit.components.v1 import html as anything` (or `from streamlit import html as anything`) would
+    render HTML under another name."""
     offenders = []
     for path, tree in trees():
         for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("streamlit.components"):
+            if not (isinstance(node, ast.ImportFrom) and node.module):
+                continue
+            if node.module.startswith("streamlit.components"):
                 offenders += [f"{path.name}: {node.module}.{alias.name}" for alias in node.names
                               if alias.name in ("html", "v1", "*")]
+            elif node.module == "streamlit":
+                offenders += [f"{path.name}: {node.module}.{alias.name}" for alias in node.names
+                              if alias.name in ("html", "components", "*")]
     assert offenders == []
 
 
