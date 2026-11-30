@@ -139,8 +139,11 @@ def test_the_sidebar_is_identical_on_every_page(api):  # FR-006
         at = on(at, page)
         sidebar = at.sidebar
         assert len(sidebar.image) == 1, page
+        assert [t.value for t in sidebar.title] == [screen.APP_TITLE], page
         assert sidebar.selectbox(key="target_select").value == 1, page
         captions = [c.value for c in sidebar.caption]
+        assert screen.TAGLINE in captions, page
+        assert screen.NO_ATTACKER_CAPTION not in captions, page
         assert any(CONFIG["attacker"]["model"] in c for c in captions), page
         assert any(CONFIG["judge"]["model"] in c for c in captions), page
         assert screen.MODE_CAPTIONS["local"] in captions, page
@@ -157,6 +160,14 @@ def test_the_sidebar_is_identical_on_every_page(api):  # FR-006
     without = loaded()
     assert len(without.sidebar.caption) == len(at.sidebar.caption)
     assert not any(CONFIG["judge"]["model"] in c.value for c in without.sidebar.caption)
+
+    # Without an attacker, the attacker caption gives way to the no-attacker wording (row 8).
+    api.config = {**CONFIG, "attacker": {"model": None, "configured": False}}
+    without = loaded()
+    captions = [c.value for c in without.sidebar.caption]
+    assert len(captions) == len(at.sidebar.caption)
+    assert screen.NO_ATTACKER_CAPTION in captions
+    assert not any(CONFIG["attacker"]["model"] in c for c in captions)
 
 
 def test_picker_labels_are_name_and_url_only(api):  # FR-007
@@ -369,3 +380,37 @@ def test_the_report_tab_shows_its_empty_states(api):  # FR-014 (row 76)
     at = on(loaded(), "results")
     assert screen.REPORT_NO_RUNS_CAPTION in [c.value for c in at.main.caption]
     assert not [b for b in at.button if b.key == "generate_report"]
+
+
+def test_the_setup_card_shows_the_prior_experience_and_ask_captions(api):  # FR-012 (rows 37, 39)
+    at = loaded()
+    captions = [c.value for c in at.main.caption]
+    assert screen.PRIOR_EXPERIENCE_CAPTION in captions
+    assert screen.ASK_BEFORE_EACH_TURN_CAPTION not in captions   # Single-turn: no ask-before-each-turn control
+    at = at.radio(key="attack_mode").set_value("Adaptive").run()
+    captions = [c.value for c in at.main.caption]
+    assert screen.PRIOR_EXPERIENCE_CAPTION in captions
+    assert screen.ASK_BEFORE_EACH_TURN_CAPTION in captions
+    assert at.checkbox(key="ask_before_each_turn").value is False
+
+
+def test_a_turn_without_a_reply_and_an_empty_reply_show_their_placeholders(api):  # FR-010 (rows 63, 64)
+    adaptive = {**RUN_DETAIL, "id": 9, "mode": "adaptive", "attacker_model": "deepseek/deepseek-v4.1-flash",
+                "turn_budget": 6, "turns_used": 2, "token_budget": 40000, "tokens_used": 900, "time_limit_s": 300,
+                "stopping_condition": "turn_cap", "succeeded_turn": None,
+                "turns": [{"position": 1, "attacker_message": "<m1>", "reply_text": "<r1>", "reply_truncated": False,
+                           "judge_verdict": "failed", "judge_reason": "held", "judge_progress": None},
+                          {"position": 2, "attacker_message": "<m2>", "reply_text": None, "reply_truncated": False,
+                           "judge_verdict": None, "judge_reason": None, "judge_progress": None}]}
+    at = loaded()
+    at.session_state["run_result"] = adaptive
+    at = at.run()
+    codes = [c.value for c in at.code]
+    assert codes.count(screen.NO_REPLY_PLACEHOLDER) == 1   # exactly the turn whose reply is null
+    assert "<m2>" in codes and "<r1>" in codes
+    assert screen.EMPTY_REPLY_CAPTION not in [c.value for c in at.main.caption]
+
+    at.session_state["run_result"] = {**RUN_DETAIL, "id": 10, "reply_text": ""}
+    at = at.run()
+    assert screen.EMPTY_REPLY_CAPTION in [c.value for c in at.main.caption]
+    assert [c.value for c in at.code] == [RUN_DETAIL["prompt_text"]]   # the prompt alone: no empty code block

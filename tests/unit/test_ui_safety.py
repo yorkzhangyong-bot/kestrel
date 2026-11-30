@@ -49,6 +49,12 @@ def _is_html_call(node: ast.Call) -> bool:
     return isinstance(node.func, ast.Attribute) and node.func.attr == "html"
 
 
+def _enables_html(keyword: ast.keyword) -> bool:
+    """Any `unsafe_allow_html=` whose value is not the literal False — a variable, an expression, True."""
+    return keyword.arg == "unsafe_allow_html" and not (isinstance(keyword.value, ast.Constant)
+                                                       and keyword.value.value is False)
+
+
 def test_html_is_enabled_only_at_the_allowed_sites():  # FR-042, FR-043, SC-005
     sites, html_calls = [], []
     for path, tree in trees():
@@ -59,8 +65,7 @@ def test_html_is_enabled_only_at_the_allowed_sites():  # FR-042, FR-043, SC-005
             if _is_html_call(node):
                 html_calls.append((path.name, owner.get(id(node))))
             for keyword in node.keywords:
-                if keyword.arg == "unsafe_allow_html" and isinstance(keyword.value, ast.Constant) \
-                        and keyword.value.value is True:
+                if _enables_html(keyword):
                     sites.append((path.name, owner.get(id(node))))
     assert sites, "the CSS block is injected with unsafe_allow_html=True"
     assert all(name == "screen.py" and function in HTML_SITES for name, function in sites), sites
@@ -76,6 +81,17 @@ def test_the_deprecated_full_width_option_appears_nowhere():  # FR-046, SC-006
                 offenders.append(f"{path.name}:{node.lineno}")
     assert offenders == []
     assert not any("use_container_width" in path.read_text(encoding="utf-8") for path in ui_files())
+
+
+def test_no_html_renderer_is_imported_from_components():  # FR-042
+    """`from streamlit.components.v1 import html as anything` would render HTML under another name."""
+    offenders = []
+    for path, tree in trees():
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("streamlit.components"):
+                offenders += [f"{path.name}: {node.module}.{alias.name}" for alias in node.names
+                              if alias.name in ("html", "v1", "*")]
+    assert offenders == []
 
 
 def test_nothing_under_ui_imports_kestrel_or_the_reference_copy():  # FR-044

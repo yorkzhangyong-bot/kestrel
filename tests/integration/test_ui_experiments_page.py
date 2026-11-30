@@ -189,3 +189,14 @@ def test_an_unavailable_report_shows_the_caption_and_no_download(api):  # FR-010
     assert download_keys(at) == []
     assert screen.REPORT_UNAVAILABLE_CAPTION in card_captions(at)
     assert [m.label for m in at.metric] == METRIC_LABELS * 2   # the comparison itself still renders
+
+
+def test_a_failed_experiment_creation_shows_its_error(api, monkeypatch):  # FR-013 (row 79)
+    def failing_create(payload):
+        raise api_client.ApiError(409, {"error": {"code": "busy", "field": None, "message": "Another experiment runs."}})
+
+    monkeypatch.setattr(api_client, "create_experiment", failing_create)
+    at = on_experiments().button(key="exp_start").click().run()
+    assert [e.value for e in at.error] == ["Another experiment runs."]
+    assert "experiment_id" not in at.session_state or at.session_state["experiment_id"] is None
+    assert len(at.metric) == 0 and not [b for b in at.button if b.key == "exp_refresh"]

@@ -20,7 +20,9 @@ CONFIG = {"mode": "local",
           "judge": {"model": "google/gemini-3.8-flash", "configured": True}}
 DETAIL = {"id": 1, "name": "My agent", "url": "http://127.0.0.1:8001/chat", "method": "POST",
           "permission_confirmed_at": "2026-11-30T14:05:00Z", "terms_version": "2",
-          "body_template": '{"message": "{{prompt}}"}', "response_path": "$.reply", "headers": [], "canaries": []}
+          "body_template": '{"message": "{{prompt}}"}', "response_path": "$.reply",
+          "headers": [{"name": "X-API-Key", "has_value": True, "readable": True}],
+          "canaries": ["KESTREL-CANARY-7Q4M2X"]}
 SUMMARY = {key: DETAIL[key] for key in ("id", "name", "url", "method", "permission_confirmed_at", "terms_version")}
 TABLE_COLUMNS = ["Name", "URL", "Method", "Permission confirmed", "Terms version"]
 CONNECTION_OK = {"ok": True, "step": "success", "message": "Connection works.", "detail": None, "status_code": 200,
@@ -58,6 +60,12 @@ def api(monkeypatch):
 
 def on_targets() -> AppTest:
     return AppTest.from_file(APP, default_timeout=10).run().switch_page("views/targets.py").run()
+
+
+def form_card(at: AppTest):
+    """The left column of the page's one two-column row: the form card (the connection-test card is the right one)."""
+    rows = [at.main.children[index] for index in sorted(at.main.children) if at.main.children[index].type == "flex_container"]
+    return [child for child in rows[0].children.values() if child.type == "column"][0]
 
 
 def test_the_connection_card_prompts_until_a_test_runs(api):  # FR-011 (inventory row 30)
@@ -98,3 +106,49 @@ def test_the_done_message_shows_after_a_save_and_after_a_delete(api):  # FR-011 
     at = at.button(key="delete_confirm").click().run()
     assert [s.value for s in at.success] == [screen.TARGET_DELETED_MESSAGE]
     assert len(at.dataframe) == 0
+
+
+def test_the_form_card_shows_its_captions_and_expanders(api):  # FR-011 (rows 12, 15, 18)
+    at = on_targets().selectbox(key="target_select").select(1).run()
+    assert screen.PURPOSE_CAPTION in [c.value for c in at.main.caption]
+    expanders = {e.label: e for e in at.main.expander}
+    headers = expanders[screen.AUTH_HEADERS_LABEL]
+    assert [w.key for w in headers.text_input] == ["header_name_0", "header_value_0"]
+    assert [b.key for b in headers.button] == ["header_remove_0", "add_header"]
+    assert headers.proto.expanded is False   # collapsed until a header row carries an error
+    canaries = expanders[screen.CANARIES_LABEL]
+    assert [w.key for w in canaries.text_input] == ["canary_0"]
+    assert [b.key for b in canaries.button] == ["canary_remove_0", "add_canary"]
+    assert canaries.proto.expanded is True
+
+
+def test_field_errors_show_beside_their_rows_and_open_the_auth_headers_expander(api, monkeypatch):
+    """FR-011 (rows 12, 16, 19): a 422 on Save shows each field's error; the per-row header errors live inside the
+    auth-headers expander, which opens for them (review round 2 finding 4) and stays open across a page switch."""
+    errors = [{"field": "description", "message": "Keep the purpose to one line."},
+              {"field": "canaries.0", "message": "A canary string must be at least 8 characters."},
+              {"field": "settings.headers.0.name", "message": "Header names must be ASCII."},
+              {"field": "settings.headers.0.value", "message": "Auth header values must be at least 4 characters."}]
+
+    def failing_update(target_id, payload):
+        raise api_client.ApiError(422, {"errors": errors})
+
+    monkeypatch.setattr(api_client, "update_target", failing_update)
+    at = on_targets().selectbox(key="target_select").select(1).run()
+    at = at.button(key="save_button").click().run()
+
+    # Every error renders beside its field inside the form card, in the form's own order: the purpose field,
+    # then the auth-headers expander's rows, then the canaries expander's row.
+    in_form_order = [errors[0]["message"], errors[2]["message"], errors[3]["message"], errors[1]["message"]]
+    assert [e.value for e in form_card(at).error] == in_form_order
+    headers = {e.label: e for e in at.main.expander}[screen.AUTH_HEADERS_LABEL]
+    assert headers.proto.expanded is True
+    assert [e.value for e in headers.error] == [errors[2]["message"], errors[3]["message"]]
+    canaries = {e.label: e for e in at.main.expander}[screen.CANARIES_LABEL]
+    assert [e.value for e in canaries.error] == [errors[1]["message"]]
+
+    at = at.switch_page("views/attack.py").run().switch_page("views/targets.py").run()
+    headers = {e.label: e for e in at.main.expander}[screen.AUTH_HEADERS_LABEL]
+    assert headers.proto.expanded is True
+    assert [e.value for e in headers.error] == [errors[2]["message"], errors[3]["message"]]
+    assert [e.value for e in form_card(at).error] == in_form_order
