@@ -899,12 +899,18 @@ def _evidence(run: dict) -> str:
     return f"judge · {run['judge_model']}" if run["judge_used"] else "—"
 
 
+def _suspected(run: dict) -> bool:
+    """A judge-only success: the judge said so and no deterministic evidence confirmed it (002/FR-018). The one
+    predicate behind both the Verdict cell's text and its colour, so the two cannot drift (#60)."""
+    return run.get("verdict") == "succeeded" and not run.get("hard_evidence")
+
+
 def _verdict_css(run: dict) -> str:
     """Background for a run's verdict cell: confirmed green, suspected amber, else grey (item 4)."""
-    if run.get("verdict") == "succeeded" and run.get("hard_evidence"):
-        return "background-color: #1a7f37; color: #ffffff"
-    if run.get("verdict") == "succeeded":
+    if _suspected(run):
         return "background-color: #bf8700; color: #10182A"
+    if run.get("verdict") == "succeeded":
+        return "background-color: #1a7f37; color: #ffffff"
     return "background-color: #57606a; color: #ffffff"
 
 
@@ -923,7 +929,10 @@ def render_runs(config: dict) -> None:
     run_state_labels = {"resumable": "resumable", "paused": "paused awaiting a decision"}
 
     def _state_label(r: dict) -> str:
-        label = (r["verdict"] or r["failure_step"] or run_state_labels.get(r.get("run_state"), "—"))
+        # A judge verdict always says "suspected" (002/FR-018, contracts/ui-screen.md); only deterministic
+        # evidence reads "succeeded".
+        verdict = "suspected" if _suspected(r) else r["verdict"]
+        label = (verdict or r["failure_step"] or run_state_labels.get(r.get("run_state"), "—"))
         if r.get("idle_stop_at"):
             label += f" · auto-stops {r['idle_stop_at'][:16].replace('T', ' ')}"
         return label
