@@ -279,13 +279,15 @@ async def stop_run(store: TargetStore, graph: Any, settings: Any, run_id: int, *
         state = snap.values
     decided = status.outcome if isinstance(status, checkpointing.ReachedEnd) else (state or {}).get("outcome")
     if decided is not None:
+        turns_used = (state or {}).get("turns_used")
         # FR-051: write the pending turn only when `record` itself has not yet run for it - status.from_step ==
         # "record" is the shared signal both the evidence and judge commit windows share (record is their own
         # next step); record's own commit window (from_step == "decide") and everything later already has it.
         if state is not None and getattr(status, "from_step", None) == "record":
             turn = state["turns_used"] + 1
             store.add_turn_with_evidence(run_id, position=turn, **_pending_turn_fields(run, state))
-        run = finish_with_outcome(store, run, decided, turns_used=(state or {}).get("turns_used"),
+            turns_used = turn
+        run = finish_with_outcome(store, run, decided, turns_used=turns_used,
                                   tokens_used=(state or {}).get("tokens_used"))
         events.run_stopped(was_paused=isinstance(status, checkpointing.Paused), reconciled=True,
                            trigger=triggered_by, idle_hours=idle_hours)
