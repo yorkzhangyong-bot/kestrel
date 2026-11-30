@@ -121,7 +121,7 @@ same commit. Before opening any implementation PR, review this file and add anyt
 - 2026-11-30 — **Streamlit UI redesign, part 1 (016): pages, persistence, the status bar.** The screen is an entry
   point `ui/app.py` (page config, `screen.inject_css()`, `screen.bootstrap()`, `screen.render_sidebar()`,
   `st.navigation([...]).run()`), four **file** pages under `ui/views/` and one shared module `ui/screen.py`; a page
-  file is three lines (`import screen; screen.render_<page>_page(...)`). **Never a folder named `pages`** beside the
+  file is a docstring, two imports and one call (`screen.render_<page>_page(...)`). **Never a folder named `pages`** beside the
   entry point: `AppTest` resets `PagesManager.uses_pages_directory` on every run and, when `ui/pages/` exists, runs
   the page file alone through the legacy multipage path — the entry point, the sidebar, the bootstrap and the CSS
   never run (`tests/integration/test_ui_boundary.py` fails on it). AppTest gotchas, all probed on 1.66.1:
@@ -148,7 +148,21 @@ same commit. Before opening any implementation PR, review this file and add anyt
   `tests/unit/test_ui_safety.py` over every file under `ui/`; the status bar escapes every value with
   `html.escape(..., quote=True)` and reads only the target name and the run list's fields; run-derived text stays in
   `st.text`/`st.code`. `test_ui_safety.py` also pins the `api_client` allow-list (24 functions + `ApiError` +
-  `base_url`) and `width="stretch"` over `use_container_width`. The pre-existing UI tests gained only a
+  `base_url`), `width="stretch"` over `use_container_width`, and HTML only at the named sites — the
+  `unsafe_allow_html=True` keyword and any `st.html(...)`/`components.html(...)` call alike. The status bar collapses
+  every whitespace run in a value before escaping: a name with a blank line would end the HTML block and hand
+  the rest to Markdown, where an image or link would render (checked with markdown-it-py's CommonMark parser).
+  **Part-2 probe facts, verified on 1.66.1 during planning (research D3, D4)**: `AppTest` exposes a dataframe
+  only as `Dataframe` with `run`/`value`; a selectable table's selection lives under its key in session state
+  (`{"selection": {"rows": [], "columns": [], "cells": []}}`), so a test sets
+  `at.session_state["runs_table_1_0"] = {"selection": {"rows": [1], "columns": []}}` and runs — the
+  `st.dataframe` call's return value then reads `.selection.rows == [1]`, but **no `on_select` callback fires**,
+  which is why part 2 derives the row selection in the script body from the return value and a remembered
+  previous value; a bar chart appears as `at.get("vega_lite_chart")[i]` (the name `arrow_vega_lite_chart`
+  returns nothing) and `.proto.datasets[0].data.data` converts back with
+  `streamlit.dataframe_util.convert_arrow_bytes_to_pandas_df` to the exact frame handed to the chart; a
+  long-format frame with a colour column of hex strings (`color="colour"`) makes the Vega-Lite colour scale
+  range exactly that hex list. The pre-existing UI tests gained only a
   `switch_page` each, except two structural assertions the split invalidated (the "Experiments" tab is a page; the
   terms expander is no longer the page's only expander). **Browser suite**: `tests/pages/navigation.ts::openPage`
   clicks the `stSidebarNav` link (accessible name = the page title; material icons are `aria-hidden`) and waits for

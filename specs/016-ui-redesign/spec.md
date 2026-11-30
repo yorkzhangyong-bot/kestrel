@@ -544,8 +544,9 @@ inspection that HTML is enabled only at the four allowed sites.
 - **FR-009**: The bootstrap that every page shares (loading the configuration, targets and families; seeding the
   form state; the sidebar) MUST behave as today on whichever page is open, and the configuration error MUST stop
   the page as today. The pending connection test runs on the Targets page after its Test connection button is
-  drawn, and the pending experiment creation on the Experiments page after its Start button, so each button shows
-  disabled while its request is in flight, as today (FR-015).
+  drawn, so that button shows disabled while the test is in flight, as today; the pending experiment creation runs
+  on the Experiments page after its Start button is drawn — a button that is disabled only without a target, as
+  today, never while its own quick creation call runs (FR-015).
 
 **Every existing control stays (part 1)**
 
@@ -582,9 +583,11 @@ inspection that HTML is enabled only at the four allowed sites.
 - **FR-014**: The Results page MUST carry today's headline cards, the Runs tab (today's table columns, the opened
   run), the Report tab (Generate report, both downloads, the preview, today's empty states) and the Profile tab
   (today's counts and recent summaries, today's empty states).
-- **FR-015**: Today's deferred-action behaviour MUST be kept for every action: a button claims its action before
-  the API call, runs it on the next pass with the button disabled, and the card refreshes from the API's response
-  (run, replay, resume, stop, decision, connection test, save, delete, experiment).
+- **FR-015**: Today's action behaviour MUST be kept for every action: the deferred actions — run, replay,
+  resume, stop, decision, connection test and experiment creation — claim their action in the button's callback
+  and run it on the next pass, the first six with their button disabled meanwhile (Start experiment is disabled
+  only without a target, as today); Save and Delete call the API in their own callbacks, as today; and the card
+  refreshes from the API's response in every case.
 - **FR-016**: Form and selection state MUST survive a page switch within a session: a half-edited Targets form,
   the attack setup choices (the ask-before-each-turn tick included) and the run selection — on Results the "Open a
   run" choice included — return unchanged when the user comes back to the page; a target picked in the sidebar

@@ -1,4 +1,4 @@
-# Kestrel's locked dark theme. Colours and font only — no behaviour. See docs for the brand palette.
+# Kestrel's locked dark theme: the reference design's five colour keys (docs/ui/.streamlit/config.toml) — no behaviour.
 [theme]
 base = "dark"
 primaryColor = "#e5484d"
