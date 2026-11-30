@@ -40,7 +40,7 @@ part is the coordinator's delivery step recorded in plan.md, not a task.
 
 ## Phase 1: Setup (Part 1)
 
-- [ ] T001 [P] Write `tests/unit/test_ui_theme_and_css.py` (`FEATURE = "016"`): (a) parse the repository-root
+- [x] T001 [P] Write `tests/unit/test_ui_theme_and_css.py` (`FEATURE = "016"`): (a) parse the repository-root
       `.streamlit/config.toml` and `docs/ui/.streamlit/config.toml` with `tomllib` and assert their `theme`
       tables are equal and carry exactly the five keys `base`, `primaryColor`, `backgroundColor`,
       `secondaryBackgroundColor`, `textColor` (016/FR-001, 016/SC-002); (b) parse `docs/ui/mockup.py` with `ast`,
@@ -48,7 +48,7 @@ part is the coordinator's delivery step recorded in plan.md, not a task.
       `screen.REFERENCE_CSS` character for character and that `screen.CSS == screen.REFERENCE_CSS` — part 1
       injects the reference CSS alone; T032 extends this half for part 2 (016/FR-002, 016/SC-002). Both halves
       fail before T002/T007.
-- [ ] T002 Replace the `[theme]` table of `.streamlit/config.toml` with the reference's five keys and values
+- [x] T002 Replace the `[theme]` table of `.streamlit/config.toml` with the reference's five keys and values
       (`base = "dark"`, `primaryColor = "#e5484d"`, `backgroundColor = "#0a0d14"`, `secondaryBackgroundColor =
       "#131a26"`, `textColor = "#e6e9ef"`), dropping `font`; keep the leading comment line (016/FR-001, research
       D10). T001's theme half passes.
