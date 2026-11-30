@@ -58,7 +58,7 @@ part is the coordinator's delivery step recorded in plan.md, not a task.
 **⚠️ Blocks every user story**: the module split, the entry point with `st.navigation`, the page files under
 `ui/views/`, the sidebar every page shares, the run selection.
 
-- [ ] T003 [P] Write `tests/integration/test_ui_pages.py` (`FEATURE = "016"`):
+- [x] T003 [P] Write `tests/integration/test_ui_pages.py` (`FEATURE = "016"`):
       `test_the_navigation_offers_exactly_four_pages` (parse `ui/app.py` with `ast`: exactly four `st.Page(...)`
       calls, files `views/attack.py`, `views/results.py`, `views/experiments.py`, `views/targets.py` in that order,
       `default=True` only on attack; then `at.switch_page("views/<name>.py").run()` renders each without
@@ -91,7 +91,7 @@ part is the coordinator's delivery step recorded in plan.md, not a task.
       `test_the_profile_and_experiment_api_errors_are_shown` (`get_profile` raising → an `st.error` on the Profile
       tab; `experiment_status` raising, then `experiment_result` raising → an `st.error` in the result card)
       (016/FR-010).
-- [ ] T004 [P] Write `tests/integration/test_ui_state_persistence.py` (`FEATURE = "016"`):
+- [x] T004 [P] Write `tests/integration/test_ui_state_persistence.py` (`FEATURE = "016"`):
       `test_the_targets_form_survives_a_page_round_trip` (type `display_name`, `url`, a header name and value, a
       canary; switch to `views/attack.py` and back; every value unchanged),
       `test_the_attack_setup_survives_a_page_round_trip` (`attack_mode`, `use_prior_experience`,
@@ -107,7 +107,7 @@ part is the coordinator's delivery step recorded in plan.md, not a task.
       Run: the request's `ask_before_each_turn` is `False` and `mode` is `single_turn`; Adaptive again: the box is
       still ticked and the request carries `True`) (016/FR-012, 016/FR-016, 016/FR-023, 016/FR-037,
       016/SC-010).
-- [ ] T005 [P] Write `tests/unit/test_ui_safety.py` (`FEATURE = "016"`): walk the AST of every `*.py` under
+- [x] T005 [P] Write `tests/unit/test_ui_safety.py` (`FEATURE = "016"`): walk the AST of every `*.py` under
       `ui/`: every `unsafe_allow_html=True` keyword sits inside a `FunctionDef` named `inject_css` or
       `status_bar` in `ui/screen.py` (part 2 adds `heat_map` and `badge`, T032) (016/FR-042, 016/FR-043,
       016/SC-005); no call passes `use_container_width` (016/FR-046, 016/SC-006); no file imports `kestrel` or a
@@ -115,11 +115,11 @@ part is the coordinator's delivery step recorded in plan.md, not a task.
       on `api_client` is one of the 26 names of `contracts/safety.md`'s allow-list (the 24 functions plus
       `ApiError` and `base_url`), and the public names `ui/api_client.py` defines equal that list plus
       `DEFAULT_API_URL` (016/FR-056).
-- [ ] T006 [P] Widen `tests/integration/test_ui_boundary.py`: `UI_DIR.rglob("*.py")` instead of `glob`;
+- [x] T006 [P] Widen `tests/integration/test_ui_boundary.py`: `UI_DIR.rglob("*.py")` instead of `glob`;
       `test_ui_scripts_exist` also asserts `ui/screen.py` and the four `ui/views/*.py` files exist; add
       `test_no_pages_folder_beside_the_entry_point` (`(UI_DIR / "pages")` does not exist — the harness would run
       it as legacy pages, research D1) (016/FR-005, 016/FR-044).
-- [ ] T007 Create `ui/screen.py` by moving everything of today's `ui/app.py` except `main()` into it unchanged
+- [x] T007 Create `ui/screen.py` by moving everything of today's `ui/app.py` except `main()` into it unchanged
       (the loaders, form state, header/canary rows, `start_*`/`run_pending_*` with their six spinners, every
       `render_*`/`_render_*` function, every constant), then add `REFERENCE_CSS` (the reference's `CSS` string
       verbatim), `CSS = REFERENCE_CSS` (no badge block in part 1; T032 adds `BADGE_CSS`), `inject_css()`
@@ -128,7 +128,7 @@ part is the coordinator's delivery step recorded in plan.md, not a task.
       `ask_before_each_turn`), the experiments form and the `open_run` selectbox (research D2, D14), and change
       `start_run` to send `"ask_before_each_turn": is_adaptive and bool(...)` (016/FR-002, 016/FR-012,
       016/FR-015, 016/FR-016, 016/FR-017). T001's CSS half passes.
-- [ ] T008 Create the entry point `ui/app.py`: `st.set_page_config(page_title="Kestrel", page_icon=<logo path or
+- [x] T008 Create the entry point `ui/app.py`: `st.set_page_config(page_title="Kestrel", page_icon=<logo path or
       ":material/radar:">, layout="wide")`, `screen.inject_css()`, the shared bootstrap (`load_config` → stop on
       None, `form_id`/`errors` defaults, `init_form`, `load_targets`, `load_families`), `screen.render_sidebar(
       config, targets)`, then `st.navigation([st.Page("views/attack.py", title="Attack", icon=":material/bolt:",
@@ -137,7 +137,7 @@ part is the coordinator's delivery step recorded in plan.md, not a task.
       st.Page("views/targets.py", title="Targets", icon=":material/my_location:")]).run()`; no pending runner
       here; create `ui/views/attack.py`, `ui/views/results.py`, `ui/views/experiments.py`, `ui/views/targets.py`
       as scripts that `import screen` and call that page's renderer (016/FR-005, 016/FR-009, research D1, D16).
-- [ ] T009 Implement `screen.render_sidebar(config, targets)`: logo image (width 72), title, tagline,
+- [x] T009 Implement `screen.render_sidebar(config, targets)`: logo image (width 72), title, tagline,
       `render_picker` (unchanged: `name · url` labels, `target_select`, the needs-attention captions), the
       attacker caption (`Attacker: <attacker.model>` or today's no-attacker wording), the judge caption or the
       no-judge note, the mode caption, the "Prompt versions" expander; no form field. Implement the run selection

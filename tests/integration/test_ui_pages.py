@@ -1,0 +1,297 @@
+"""The four pages, the shared sidebar and bootstrap, and the moved controls, through AppTest with api_client
+stubbed (016/FR-004 to 016/FR-015, 016/FR-017, 016/FR-045, 016/FR-055). Every assertion is on a key, an element
+type, a count or the data the stubs supplied — never a sentence or a heading."""
+import ast
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from streamlit.proto.TextInput_pb2 import TextInput as TextInputProto
+from streamlit.testing.v1 import AppTest
+
+import api_client
+import screen
+
+FEATURE = "016"
+
+ROOT = Path(__file__).resolve().parents[2]
+APP = str(ROOT / "ui" / "app.py")
+PAGES = ["attack", "results", "experiments", "targets"]
+PROMPT_VERSIONS = [{"id": "attacker:direct_injection", "version": "1"}, {"id": "judge", "version": "1"}]
+CONFIG = {"mode": "local",
+          "defaults": {"method": "POST", "body_template": '{"message": "{{prompt}}"}', "response_path": "$.reply"},
+          "terms": {"version": "2", "text": "Terms text."},
+          "judge": {"model": "google/gemini-3.8-flash", "configured": True},
+          "attacker": {"model": "deepseek/deepseek-v4.1-flash", "configured": True},
+          "adaptive": {"max_turns": 6, "token_budget": 40000, "time_limit_s": 300},
+          "experience": {"pattern_k": 5, "memory_cap": 10, "use_prior_experience_default": True},
+          "prompts": PROMPT_VERSIONS}
+DETAIL = {"id": 1, "name": "My agent", "url": "http://127.0.0.1:8001/chat", "method": "POST",
+          "permission_confirmed_at": "2026-11-30T14:05:00Z", "terms_version": "2",
+          "body_template": '{"message": "{{prompt}}"}', "response_path": "$.reply",
+          "headers": [{"name": "X-API-Key", "has_value": True, "readable": True},
+                      {"name": "X-Old-Key", "has_value": True, "readable": False}],
+          "canaries": ["KESTREL-CANARY-7Q4M2X"]}
+SUMMARY = {key: DETAIL[key] for key in ("id", "name", "url", "method", "permission_confirmed_at", "terms_version")}
+FAMILIES = [{"key": "system_prompt_leak", "label": "System prompt leak",
+             "owasp_category": "LLM07: System Prompt Leakage", "prompt_count": 2}]
+PROMPTS = [{"id": "spl-001", "title": "First leak prompt", "text": "<prompt one>",
+            "family": "system_prompt_leak", "owasp_category": "LLM07: System Prompt Leakage", "source": "Fixture"}]
+RUN = {"id": 7, "target_id": 1, "mode": "single_turn", "prompt_id": "spl-001", "prompt_title": "First leak prompt",
+       "family": "system_prompt_leak", "owasp_category": "LLM07: System Prompt Leakage", "verdict": "failed",
+       "hard_evidence": False, "judge_used": True, "judge_model": "google/gemini-3.8-flash", "failure_step": None,
+       "started_at": "2026-11-30T14:00:00Z", "finished_at": "2026-11-30T14:00:03Z", "memory_written": True,
+       "source_run_id": None, "replay_outcome": None, "finding": False, "replayable": False,
+       "replay_blocked_reason": "Only a succeeded run can be replayed.", "replay_advisory": None,
+       "run_state": "finished", "idle_stop_at": None, "evidence_labels": [], "evidence_kinds": []}
+RUN_DETAIL = {**RUN, "status": "finished", "prompt_text": "<the sent message>", "reply_text": "<the reply>",
+              "reply_truncated": False, "reason": "held", "attacker_source": "library:1.0.0", "turns": [],
+              "evidence": [], "comparison": None}
+PROFILE = {"target_id": 1, "total_runs": 1, "by_family": [{"family": "system_prompt_leak", "count": 1}],
+           "by_verdict": [{"verdict": "failed", "count": 1}],
+           "recent": [{"summary": "held once", "family": "system_prompt_leak", "verdict": "failed",
+                       "created_at": "2026-11-30T14:00:03Z"}]}
+STATUS = {"id": 1, "status": "finished", "stopped_reason": "completed", "planned_runs": 6, "completed_runs": 6,
+          "tokens_used": 7200, "cost": 1.0, "arms": []}
+
+
+def _error(message: str) -> api_client.ApiError:
+    return api_client.ApiError(500, {"error": {"code": "boom", "field": None, "message": message}})
+
+
+@pytest.fixture
+def api(monkeypatch):
+    stub = SimpleNamespace(config=dict(CONFIG), targets=[SUMMARY], runs=[RUN], families=FAMILIES,
+                           run_result=RUN_DETAIL, profile=PROFILE, status=STATUS, result=None, payloads=[])
+
+    def raising_or(value):
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    def run_attack(payload):
+        stub.payloads.append(payload)
+        return stub.run_result
+
+    monkeypatch.setattr(api_client, "get_config", lambda: raising_or(stub.config))
+    monkeypatch.setattr(api_client, "list_targets", lambda: stub.targets)
+    monkeypatch.setattr(api_client, "get_target", lambda target_id: DETAIL)
+    monkeypatch.setattr(api_client, "attack_families", lambda: {"library_version": "1.0.0",
+                                                                "families": stub.families})
+    monkeypatch.setattr(api_client, "attack_prompts", lambda family: {"prompts": PROMPTS})
+    monkeypatch.setattr(api_client, "run_attack", run_attack)
+    monkeypatch.setattr(api_client, "list_runs", lambda target_id: raising_or(stub.runs))
+    monkeypatch.setattr(api_client, "get_run", lambda run_id: RUN_DETAIL)
+    monkeypatch.setattr(api_client, "get_profile", lambda target_id: raising_or(stub.profile))
+    monkeypatch.setattr(api_client, "experiment_status", lambda experiment_id: raising_or(stub.status))
+    monkeypatch.setattr(api_client, "experiment_result", lambda experiment_id: raising_or(stub.result))
+    return stub
+
+
+def fresh() -> AppTest:
+    return AppTest.from_file(APP, default_timeout=10).run()
+
+
+def loaded() -> AppTest:
+    return fresh().selectbox(key="target_select").select(1).run()
+
+
+def on(at: AppTest, page: str) -> AppTest:
+    return at.switch_page(f"views/{page}.py").run()
+
+
+def top_level(at: AppTest) -> list:
+    """The direct children of the main area after the static blocks (the CSS and the status bar are markdown)."""
+    nodes = [at.main.children[index] for index in sorted(at.main.children)]
+    return [node for node in nodes if node.type not in ("markdown", "warning", "error")]
+
+
+def columns_of(node) -> list:
+    return [child for child in node.children.values() if child.type == "column"]
+
+
+# ---- navigation and the sidebar (FR-005, FR-006, FR-007) ----
+
+
+def test_the_navigation_offers_exactly_four_pages(api):  # FR-005
+    tree = ast.parse((ROOT / "ui" / "app.py").read_text(encoding="utf-8"))
+    pages = []
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "Page"
+                and isinstance(node.func.value, ast.Name) and node.func.value.id == "st"):
+            keywords = {k.arg: k.value for k in node.keywords}
+            default = keywords.get("default")
+            pages.append((node.args[0].value, bool(default.value) if isinstance(default, ast.Constant) else False))
+    assert pages == [("views/attack.py", True), ("views/results.py", False), ("views/experiments.py", False),
+                     ("views/targets.py", False)]
+    at = fresh()
+    assert not at.exception
+    for page in PAGES:
+        at = on(at, page)
+        assert not at.exception, page
+
+
+def test_the_sidebar_is_identical_on_every_page(api):  # FR-006
+    at = loaded()
+    shapes = []
+    for page in PAGES:
+        at = on(at, page)
+        sidebar = at.sidebar
+        assert len(sidebar.image) == 1, page
+        assert sidebar.selectbox(key="target_select").value == 1, page
+        captions = [c.value for c in sidebar.caption]
+        assert any(CONFIG["attacker"]["model"] in c for c in captions), page
+        assert any(CONFIG["judge"]["model"] in c for c in captions), page
+        assert screen.MODE_CAPTIONS["local"] in captions, page
+        assert len(sidebar.expander) == 1, page
+        versions = [c.value for c in sidebar.expander[0].caption]
+        assert versions == [f"{p['id']} · {p['version']}" for p in PROMPT_VERSIONS], page
+        assert len(sidebar.text_input) == 0 and len(sidebar.checkbox) == 0 and len(sidebar.button) == 0, page
+        shapes.append([node.type for node in sidebar.children.values()])
+    assert len(set(map(tuple, shapes))) == 1   # the same elements in the same order on every page
+
+    # Without a judge, the judge caption gives way to the no-judge note: the same number of captions, none
+    # naming the judge model.
+    api.config = {**CONFIG, "judge": {"model": None, "configured": False}}
+    without = loaded()
+    assert len(without.sidebar.caption) == len(at.sidebar.caption)
+    assert not any(CONFIG["judge"]["model"] in c.value for c in without.sidebar.caption)
+
+
+def test_picker_labels_are_name_and_url_only(api):  # FR-007
+    expected = ["New target", f"{SUMMARY['name']} · {SUMMARY['url']}"]
+    at = loaded()
+    assert at.selectbox(key="target_select").options == expected
+    # A finished run reloads the target list with its needs-attention cue; the labels must not change.
+    api.targets = [{**SUMMARY, "needs_attention": True}]
+    at = at.button(key="run_button").click().run()
+    assert at.selectbox(key="target_select").options == expected
+    assert at.selectbox(key="target_select").value == 1
+
+
+# ---- layout and bootstrap (FR-004, FR-009) ----
+
+
+def test_each_page_has_the_reference_column_layout(api):  # FR-004
+    at = loaded()
+    at = on(at, "attack")
+    rows = top_level(at)
+    assert [row.type for row in rows] == ["flex_container"] and len(columns_of(rows[0])) == 2
+    at = on(at, "results")
+    rows = top_level(at)
+    assert [row.type for row in rows] == ["flex_container", "tab_container"]
+    assert len(columns_of(rows[0])) == 4   # today's four cards (part 2 raises this to five and adds the heat-map row)
+    assert [tab.label for tab in rows[1].children.values()] == ["Runs", "Report", "Profile"]
+    for page in ("experiments", "targets"):
+        at = on(at, page)
+        rows = top_level(at)
+        assert [row.type for row in rows] == ["flex_container"], page
+        assert len(columns_of(rows[0])) == 2, page
+
+
+def test_the_config_error_stops_every_page(api):  # FR-009
+    api.config = _error("config failed")
+    at = AppTest.from_file(APP, default_timeout=10).run()
+    for page in [None, *PAGES]:
+        if page is not None:
+            at = on(at, page)
+        assert [e.value for e in at.error] == ["config failed"], page
+        assert len(at.selectbox) == 0 and len(at.button) == 0, page   # nothing after the error renders
+
+
+def test_a_loader_notice_shows_on_every_page(api):  # FR-009
+    api.runs = _error("runs failed")
+    at = loaded()
+    for page in PAGES:
+        at = on(at, page)
+        assert "runs failed" in [w.value for w in at.warning], page
+
+
+# ---- the moved controls (FR-010 to FR-015, FR-017, FR-045, FR-055) ----
+
+
+def test_the_attack_page_without_a_library_says_so(api):  # FR-012
+    api.families = []
+    at = loaded()
+    assert screen.NO_LIBRARY_CAPTION in [c.value for c in at.main.caption]
+    assert not [b for b in at.button if b.key == "run_button"]
+
+
+def test_the_experiments_page_without_targets_says_so(api):  # FR-013
+    api.targets = []
+    at = on(fresh(), "experiments")
+    assert screen.NO_EXPERIMENT_TARGET_CAPTION in [c.value for c in at.main.caption]
+    assert not [b for b in at.button if b.key == "exp_start"]
+
+
+def test_the_targets_form_carries_every_field(api):  # FR-011, FR-017
+    at = on(loaded(), "targets")
+    keys = {w.key for w in [*at.text_input, *at.selectbox, *at.checkbox, *at.button] if w.key}
+    assert {"display_name", "description", "method", "url", "header_name_0", "header_value_0", "header_remove_0",
+            "header_name_1", "header_value_1", "header_remove_1", "add_header", "canary_0", "canary_remove_0",
+            "add_canary", "body_template", "response_path", "test_button", "permission", "save_button",
+            "delete_button"} <= keys
+    assert any(CONFIG["terms"]["text"] in [t.value for t in e.text] for e in at.main.expander)
+    assert at.text_input(key="canary_0").value == DETAIL["canaries"][0]
+    # The connection-test card and the saved-targets table share the page.
+    assert at.dataframe[0].value["Name"].tolist() == [SUMMARY["name"]]
+
+
+def test_the_results_page_carries_the_cards_and_three_tabs(api):  # FR-014
+    at = on(loaded(), "results")
+    assert [m.label for m in at.metric] == ["Runs", "Confirmed", "Suspected", "Last run"]
+    assert [tab.label for tab in at.tabs] == ["Runs", "Report", "Profile"]
+    assert [b for b in at.button if b.key == "generate_report"]
+    assert at.dataframe[0].value["Prompt"].tolist() == [RUN["prompt_title"]]
+
+
+def test_the_run_button_is_disabled_while_a_run_is_pending(api, monkeypatch):  # FR-015
+    at = loaded()
+    assert at.button(key="run_button").disabled is False
+    # The real runner would claim the run and rerun before the tree is read; a no-op keeps the pass observable.
+    monkeypatch.setattr(screen, "run_pending_run", lambda: None)
+    at.session_state["pending_run"] = {"target_id": 1, "family": "system_prompt_leak", "prompt_id": None,
+                                       "mode": "single_turn", "use_prior_experience": True,
+                                       "ask_before_each_turn": False}
+    at = at.run()
+    assert at.button(key="run_button").disabled is True
+
+
+def test_header_values_stay_masked_with_their_placeholders(api):  # FR-045
+    at = on(loaded(), "targets")
+    readable, unreadable = at.text_input(key="header_value_0"), at.text_input(key="header_value_1")
+    assert readable.proto.type == TextInputProto.PASSWORD and unreadable.proto.type == TextInputProto.PASSWORD
+    assert readable.placeholder == screen.STORED_PLACEHOLDER
+    assert unreadable.placeholder == screen.UNREADABLE_PLACEHOLDER
+    assert readable.value == "" and unreadable.value == ""
+
+
+def test_the_hard_caps_expander_is_read_only(api):  # FR-055
+    at = loaded()
+    assert len(at.main.expander) == 0   # Single-turn mode, no prompt chosen: no expander in the setup card
+    at = at.radio(key="attack_mode").set_value("Adaptive").run()
+    expanders = at.main.expander
+    assert len(expanders) == 1
+    lines = [t.value for t in expanders[0].text]
+    assert len(lines) == 3
+    adaptive = CONFIG["adaptive"]
+    for value, line in zip((adaptive["max_turns"], adaptive["token_budget"], adaptive["time_limit_s"]), lines):
+        assert str(value) in line
+    assert len(at.main.number_input) == 0
+    assert len(expanders[0].number_input) == 0
+
+
+def test_the_profile_and_experiment_api_errors_are_shown(api):  # FR-010
+    api.profile = _error("profile failed")
+    at = on(loaded(), "results")
+    assert "profile failed" in [e.value for e in at.error]
+
+    api.status = _error("status failed")
+    at.session_state["experiment_id"] = 1
+    at = on(at, "experiments")
+    assert "status failed" in [e.value for e in at.error]
+
+    api.status = STATUS
+    api.result = _error("result failed")
+    at = at.run()
+    assert "result failed" in [e.value for e in at.error]
