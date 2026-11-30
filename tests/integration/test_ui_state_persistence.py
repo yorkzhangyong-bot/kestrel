@@ -211,3 +211,22 @@ def test_single_turn_never_sends_the_ask_before_each_turn_flag(api):  # FR-012
     at = at.button(key="run_button").click().run()
     assert api.payloads[-1]["mode"] == "adaptive"
     assert api.payloads[-1]["ask_before_each_turn"] is True
+
+
+def test_saving_the_loaded_target_keeps_the_opened_run(api, monkeypatch):  # FR-016
+    """Only a target switch clears the run selection: saving an edit of the loaded target keeps the opened run
+    open, as today's screen did."""
+    monkeypatch.setattr(api_client, "update_target", lambda target_id, payload: {**TARGETS[1], "name": payload["name"]})
+    at = fresh().selectbox(key="target_select").select(1).run()
+    at = on(at, "results")
+    at = at.selectbox(key="open_run").select(7).run()
+    assert at.session_state["run_selection"] == 7
+
+    at = on(at, "targets")
+    at.text_input(key="display_name").input("Renamed agent")
+    at = at.run().button(key="save_button").click().run()
+
+    assert at.session_state["run_selection"] == 7
+    at = on(at, "results")
+    assert at.selectbox(key="open_run").value == 7
+    assert SOURCE["prompt_text"] in [c.value for c in at.code]

@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from markdown_it import MarkdownIt
 from streamlit.testing.v1 import AppTest
 
 import api_client
@@ -16,6 +17,9 @@ FEATURE = "016"
 APP = str(Path(__file__).resolve().parents[2] / "ui" / "app.py")
 PAGES = ["attack", "results", "experiments", "targets"]
 MARKUP_NAME = "<b>Evil</b> agent <img src=x onerror=alert(1)>"
+# A blank line would end the bar's HTML block and hand the rest of the name to Markdown (neutral placeholders).
+BLANK_LINE_NAME = ("Agent name\n\n![placeholder image](http://placeholder.invalid/image.png) "
+                   "[placeholder link](http://placeholder.invalid)")
 CONFIG = {"mode": "local",
           "defaults": {"method": "POST", "body_template": '{"message": "{{prompt}}"}', "response_path": "$.reply"},
           "terms": {"version": "2", "text": "Terms text."},
@@ -57,10 +61,10 @@ RUNS = [
 
 @pytest.fixture
 def api(monkeypatch):
-    stub = SimpleNamespace(runs=list(RUNS))
+    stub = SimpleNamespace(runs=list(RUNS), name=MARKUP_NAME)
     monkeypatch.setattr(api_client, "get_config", lambda: CONFIG)
-    monkeypatch.setattr(api_client, "list_targets", lambda: [SUMMARY])
-    monkeypatch.setattr(api_client, "get_target", lambda target_id: DETAIL)
+    monkeypatch.setattr(api_client, "list_targets", lambda: [{**SUMMARY, "name": stub.name}])
+    monkeypatch.setattr(api_client, "get_target", lambda target_id: {**DETAIL, "name": stub.name})
     monkeypatch.setattr(api_client, "attack_families", lambda: {"library_version": "1.0.0", "families": []})
     monkeypatch.setattr(api_client, "attack_prompts", lambda family: {"prompts": []})
     monkeypatch.setattr(api_client, "list_runs", lambda target_id: stub.runs)
@@ -94,6 +98,16 @@ def test_the_status_bar_counts_and_escapes(api):  # FR-008, FR-042
     bar = status_bar(at)
     assert "■ 0 confirmed" in bar and "■ 0 suspected" in bar and "1 runs" in bar
     assert "last hit" not in bar and "waiting for you" not in bar
+
+    # A name with a blank line stays one escaped HTML block: nothing after it is read as Markdown (FR-042).
+    api.name = BLANK_LINE_NAME
+    at = AppTest.from_file(APP, default_timeout=10).run().selectbox(key="target_select").select(1).run()
+    bar = status_bar(at)
+    assert "\n" not in bar
+    assert html.escape(" ".join(BLANK_LINE_NAME.split()), quote=True) in bar
+    rendered = MarkdownIt("commonmark", {"html": True}).render(bar)
+    assert "<img" not in rendered and "<a " not in rendered
+    assert "placeholder.invalid" in rendered and "![placeholder image]" in rendered   # shown as text only
 
 
 def test_the_status_bar_is_neutral_without_a_target(api):  # FR-008

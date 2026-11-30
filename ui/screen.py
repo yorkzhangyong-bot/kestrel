@@ -36,6 +36,20 @@ SIDEBAR_FIELDS = {"name", "settings.url", "settings.body_template", "settings.re
 NO_LIBRARY_CAPTION = "The attack library isn't available, so no attacks can be run."
 NO_ATTACKER_CAPTION = "No attacker model is configured, so an adaptive attack can't run."
 NO_EXPERIMENT_TARGET_CAPTION = "Save a target first to run an A/B experiment."
+NO_TARGET_CAPTION = "Pick a saved target, choose an attack family, and click Run attack."
+CONNECTION_PROMPT_CAPTION = "Fill in the form and click Test connection."
+NO_SAVED_TARGETS_CAPTION = "No saved targets yet."
+TARGET_SAVED_MESSAGE = "Target saved."
+TARGET_DELETED_MESSAGE = "Target deleted."
+RUNS_NO_TARGET_CAPTION = "Select a saved target to see its runs."
+RUNS_NO_RUNS_CAPTION = "No runs yet for this target."
+PROFILE_NO_TARGET_CAPTION = "Select a saved target to see its profile."
+PROFILE_NO_RUNS_CAPTION = "No runs recorded yet."
+REPORT_NO_TARGET_CAPTION = "Select a saved target to generate a report."
+REPORT_NO_RUNS_CAPTION = "No runs to report yet — attack this target first."
+RETRIEVAL_CAPTION = "Retrieval on/off only affects adaptive mode."
+EXPERIMENT_RUNNING_CAPTION = "Running… click Refresh to update."
+REPORT_UNAVAILABLE_CAPTION = "Report unavailable."
 ATTENTION_STATES = ("paused", "resumable", "stoppable")   # the runs whose idle-stop time is set (feature 014)
 
 # The reference design's style block (docs/ui/mockup.py), character for character (016/FR-002, SC-002). Static:
@@ -171,6 +185,7 @@ def fill_form(target: dict | None) -> None:
     """Load a saved target into the form, or reset it to a new target (None)."""
     state = st.session_state
     defaults = state["config"]["defaults"]
+    previous_id = loaded_id()
     reset_header_widgets()
     reset_canary_widgets()
     if target is None:
@@ -190,9 +205,11 @@ def fill_form(target: dict | None) -> None:
     state["report_md"] = None  # a report belongs to one target; drop it on switch
     state["report_html"] = None
     state["confirm_delete"] = False
-    # The run selection both pages show belongs to one target too (016/FR-016): the "Open a run" choice with it.
-    state["run_selection"] = None
-    state["open_run"] = None
+    # The run selection both pages show belongs to one target (016/FR-016): a target switch (or a delete) clears
+    # it with the "Open a run" choice; saving the loaded target keeps the opened run open, as today.
+    if (target["id"] if target else None) != previous_id:
+        state["run_selection"] = None
+        state["open_run"] = None
     new_form_id()
 
 
@@ -513,7 +530,7 @@ def save() -> None:
     state["targets"] = None
     fill_form(saved)
     state["target_select"] = saved["id"]
-    state["done"] = "Target saved."
+    state["done"] = TARGET_SAVED_MESSAGE
 
 
 def ask_delete() -> None:
@@ -536,13 +553,15 @@ def confirm_delete() -> None:
     st.session_state["targets"] = None
     fill_form(None)
     st.session_state["target_select"] = NEW_TARGET
-    st.session_state["done"] = "Target deleted."
+    st.session_state["done"] = TARGET_DELETED_MESSAGE
 
 
 # --- The status bar, the sidebar and the page tops -----------------------------------------------------------
 
 def _escape(value) -> str:
-    return html.escape(str(value), quote=True)
+    """One value for the status bar's HTML: whitespace runs (newlines included) collapsed to one space first,
+    since a blank line would end the HTML block and let Markdown render the rest of a name (016/FR-042)."""
+    return html.escape(" ".join(str(value).split()), quote=True)
 
 
 def _when(run: dict) -> str:
@@ -722,7 +741,7 @@ def render_result() -> None:
 
     result = st.session_state.get("result")
     if not result:
-        st.caption("Fill in the form and click Test connection.")
+        st.caption(CONNECTION_PROMPT_CAPTION)
         return
     if result["ok"]:
         st.success(f"Connection works · status {result['status_code']} · {result['duration_ms'] / 1000:.1f} s")
@@ -743,7 +762,7 @@ def render_targets(targets: list[dict]) -> None:
     if st.session_state.get("done"):
         st.success(st.session_state["done"])
     if not targets:
-        st.caption("No saved targets yet.")
+        st.caption(NO_SAVED_TARGETS_CAPTION)
         return
     st.dataframe([{"Name": t["name"], "URL": t["url"], "Method": t["method"],
                    "Permission confirmed": t["permission_confirmed_at"][:10], "Terms version": t["terms_version"]}
@@ -817,7 +836,7 @@ def _render_attack_form(config: dict, families: list[dict]) -> None:
     st.button("Run attack", key="run_button", type="primary", on_click=start_run,
               disabled=running or not have_target or adaptive_blocked, width="stretch")
     if not have_target:
-        st.caption("Pick a saved target, choose an attack family, and click Run attack.")
+        st.caption(NO_TARGET_CAPTION)
 
 
 def shown_run_id() -> int | None:
@@ -1183,11 +1202,11 @@ def _verdict_css(run: dict) -> str:
 def render_runs(config: dict) -> None:
     target_id = loaded_id()
     if target_id is None:
-        st.caption("Select a saved target to see its runs.")
+        st.caption(RUNS_NO_TARGET_CAPTION)
         return
     runs = load_runs(target_id)
     if not runs:
-        st.caption("No runs yet for this target.")
+        st.caption(RUNS_NO_RUNS_CAPTION)
         return
     # A resumable or paused run is shown distinctly from an ordinary in-progress or finished one (014/FR-054):
     # neither has a verdict or a failure_step yet, so today's "—" would read identically to a plain in-progress
@@ -1235,7 +1254,7 @@ def render_profile() -> None:
     """A per-target summary of its memory records, secrets-free (FR-022, FR-023)."""
     target_id = loaded_id()
     if target_id is None:
-        st.caption("Select a saved target to see its profile.")
+        st.caption(PROFILE_NO_TARGET_CAPTION)
         return
     try:
         profile = api_client.get_profile(target_id)
@@ -1243,7 +1262,7 @@ def render_profile() -> None:
         st.error(api_message(error))
         return
     if not profile.get("total_runs"):
-        st.caption("No runs recorded yet.")
+        st.caption(PROFILE_NO_RUNS_CAPTION)
         return
     st.caption(f"{profile['total_runs']} run(s) recorded")
     for family_count in profile.get("by_family", []):
@@ -1258,10 +1277,10 @@ def render_report() -> None:
     """The OWASP-mapped report for the selected target: generate, preview, and download MD/HTML (feature 005)."""
     target_id = loaded_id()
     if target_id is None:
-        st.caption("Select a saved target to generate a report.")
+        st.caption(REPORT_NO_TARGET_CAPTION)
         return
     if not load_runs(target_id):
-        st.caption("No runs to report yet — attack this target first.")
+        st.caption(REPORT_NO_RUNS_CAPTION)
         return
     generate_col, md_col, html_col, _ = st.columns([1, 1, 1, 3])
     if generate_col.button("Generate report", key="generate_report", type="primary", width="stretch"):
@@ -1399,7 +1418,7 @@ def render_experiments(config: dict, targets: list[dict], families: list[dict]) 
     col_a, col_b = st.columns(2)
     _arm_editor(col_a, "arm_a", "Arm A", attacker, judge, retrieval=False, write_back=False)
     _arm_editor(col_b, "arm_b", "Arm B", attacker, judge, retrieval=True, write_back=True)
-    st.caption("Retrieval on/off only affects adaptive mode.")
+    st.caption(RETRIEVAL_CAPTION)
     st.button("Start experiment", key="exp_start", type="primary", on_click=start_experiment,
               disabled=st.session_state.get("exp_target") is None, width="stretch")
 
@@ -1419,7 +1438,7 @@ def _render_experiment_run() -> None:
                        f"{status['completed_runs']}/{status['planned_runs']} runs")
         refresh_col.button("Refresh", key="exp_refresh", width="stretch")   # a rerun re-polls the status/result
         if status["status"] == "running":
-            st.caption("Running… click Refresh to update.")
+            st.caption(EXPERIMENT_RUNNING_CAPTION)
             return
         try:
             result = api_client.experiment_result(experiment_id)
@@ -1471,12 +1490,13 @@ def _render_comparison(result: dict) -> None:
                            file_name=f"experiment-{result['id']}.md", mime="text/markdown", key="exp_download",
                            width="stretch")
     except api_client.ApiError:
-        st.caption("Report unavailable.")
+        st.caption(REPORT_UNAVAILABLE_CAPTION)
 
 
 def render_experiments_page(config: dict, targets: list[dict], families: list[dict]) -> None:
     """The Experiments page (016/FR-013): the setup card left, the result card right; the pending experiment
-    creation runs after the card, so Start is drawn disabled while the request is in flight."""
+    creation runs after the card (Start is disabled only without a target, as today: the creation call is a
+    quick POST, so the button is not disabled while it runs)."""
     render_page_top()
     setup_col, result_col = st.columns([3, 2], gap="medium")
     with setup_col:
