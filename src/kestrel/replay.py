@@ -207,8 +207,10 @@ def _judge_prompt_ref(run: Run) -> str | None:
 def _turn_verdict(run: Run, turns: list[Turn], position: int, is_last: bool) -> str | None:
     """This turn's own displayed verdict (research D7): for every turn except the last one a run actually sent,
     the stored `judge_verdict` is accurate. For the last one, it is derived from the run's own terminal fields
-    instead, since `judge_verdict` can be stale there (a canary hit or a send failure short-circuits before, or
-    instead of, a genuine judge call on that exact turn)."""
+    instead: in a row written before #59 `judge_verdict` can be stale there (a canary hit or a send failure
+    short-circuited before, or instead of, a genuine judge call on that exact turn, and the record step of the
+    time copied the previous turn's verdict), while a newer row holds null there - the derivation gives the same
+    answer for both."""
     if is_last:
         if run.hard_evidence and run.succeeded_turn == position:
             return "succeeded"

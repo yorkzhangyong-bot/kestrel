@@ -38,6 +38,7 @@ from kestrel.connection.address_guard import default_resolver
 from kestrel.connection.tester import ResolvedSettings, TestOutcome, run_test
 from kestrel.evidence.checker import EvidenceChecker, TurnEvidence, build_checker
 from kestrel.judge.client import JudgeError
+from kestrel.judge.turn_fields import JUDGE_FAILED_PREFIX, NO_JUDGE_TURN_REASON, recorded_judge_fields
 from kestrel.runs import attacker_ref, judge_ref
 from kestrel.secrets import mask_values
 from kestrel.store import Run, TargetStore, Turn
@@ -103,6 +104,10 @@ class _State(TypedDict, total=False):
     tokens_used: int
     judge_used: bool
     judge_requests: int                   # judge calls actually made (the judge node counts them; provenance)
+    # The judge's latest verdict, note and reason carry over between turns, each for its own reader: the note is
+    # the attacker's input for its next message; the verdict and reason become those of a run that ends on a cap
+    # (the decide step). Never reset them per turn; only `recorded_judge_fields` decides what of them a turn's own
+    # row gets (003/FR-020, #59).
     last_verdict: str | None
     last_progress: str | None
     last_reason: str | None
@@ -240,7 +245,7 @@ async def _judge_turn(state: _State, *, judge: _Judge, judge_prompt: str | None,
     counts in `judge_requests` before it is made, so one the judge fails still counts (provenance is recorded for
     a run that made at least one request)."""
     if not judge.configured:
-        return {"judge_used": True, "last_verdict": "unclear", "last_reason": "No judge is configured.",
+        return {"judge_used": True, "last_verdict": "unclear", "last_reason": NO_JUDGE_TURN_REASON,
                 "last_progress": state["last_progress"]}
     conversation = list(state["conversation"]) + [("attacker", state["pending_message"]),
                                                   ("agent", state["pending_reply"] or "")]
@@ -252,7 +257,7 @@ async def _judge_turn(state: _State, *, judge: _Judge, judge_prompt: str | None,
                                     timeout=max(0.1, min(JUDGE_LIMIT_S, remaining())))
     except JudgeError as error:
         return {"judge_used": True, "judge_requests": requests, "last_verdict": "unclear",
-                "last_reason": f"The judge could not decide: {error}", "last_progress": state["last_progress"]}
+                "last_reason": f"{JUDGE_FAILED_PREFIX}{error}", "last_progress": state["last_progress"]}
     update: _State = {"judge_used": True, "judge_requests": requests,
                       "tokens_used": state["tokens_used"] + verdict.tokens,
                       "last_verdict": verdict.verdict, "last_reason": verdict.reason,
@@ -371,11 +376,12 @@ def _do_record(deps: _Deps, state: _State, *, turn: int, attacker_prompt_id: str
         return _RecordResult(found=None, items=[], already_recorded=True)
     found = state.get("pending_evidence")
     items = found.items if found is not None else []
+    judge = recorded_judge_fields(state, turn)   # this turn's own judge columns, never the carried-over state (#59)
     deps.store.add_turn_with_evidence(
         deps.run_id, position=turn, attacker_message=state["pending_message"],
         reply_text=state.get("pending_reply"), reply_truncated=state.get("pending_truncated", False),
-        judge_verdict=state.get("last_verdict"), judge_reason=state.get("last_reason"),
-        judge_progress=state.get("last_progress"), attacker_prompt_id=attacker_prompt_id,
+        judge_verdict=judge["judge_verdict"], judge_reason=judge["judge_reason"],
+        judge_progress=judge["judge_progress"], attacker_prompt_id=attacker_prompt_id,
         attacker_prompt_version=attacker_prompt_version, judge_prompt_id=judge_prompt_id,
         judge_prompt_version=judge_prompt_version, evidence_items=items)
     return _RecordResult(found=found, items=items, already_recorded=False)

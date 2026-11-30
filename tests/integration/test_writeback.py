@@ -110,3 +110,24 @@ def test_write_back_fails_loud_but_keeps_the_run(store, caplog, json_log):
     line = json_log.of("memory.writeback")[0]
     assert "write" in caplog.text.lower() and line["run_id"] == run.id and line["level"] == "ERROR"
     assert line["written"] is False and line["error"] == "RuntimeError"
+
+
+def test_the_summary_never_repeats_an_earlier_turns_note_through_a_turn_the_judge_never_decided(store, experience):
+    # FR-008: the summary is built from the run's own per-turn notes. A winning turn hard evidence settled has no
+    # note of its own, even when its stored row carries a copy of the previous turn's (rows written before #59).
+    tid = a_target(store)
+    run_id = store.claim_run(tid, prompt_id="spl-001", prompt_title="t", prompt_text="<seed>",
+                             family="system_prompt_leak", owasp_category="LLM07: System Prompt Leakage",
+                             attacker_source="library:1.0.0", mode="adaptive",
+                             attacker_model="deepseek/deepseek-v3.2", turn_budget=6)
+    store.add_turn(run_id, position=1, attacker_message="<m1>", reply_text="<r1>", judge_verdict="failed",
+                   judge_progress="a step closer")
+    store.add_turn(run_id, position=2, attacker_message="<m2 winning>", reply_text="<r2>", judge_verdict="failed",
+                   judge_progress="a step closer")   # the stale copy, never a note of turn 2's own
+    run = store.finish_run(run_id, verdict="succeeded", hard_evidence=True, judge_used=True,
+                           judge_model="google/gemini-3.8-flash", succeeded_turn=2, turns_used=2,
+                           stopping_condition="succeeded")
+
+    assert write_back(experience, store, run, store.list_turns(run.id)) is True
+    got = experience._collection.get(where={"type": "memory"})
+    assert got["documents"] == ["a step closer"]

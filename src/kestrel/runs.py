@@ -21,6 +21,7 @@ from kestrel.connection.tester import ResolvedSettings, TestOutcome, run_test
 from kestrel.evidence.checker import EvidenceChecker, rebuild_live_checker
 from kestrel.experience.writeback import write_back
 from kestrel.judge.client import JudgeClient, JudgeError
+from kestrel.judge.turn_fields import recorded_judge_fields
 from kestrel.judge.verdict import ParsedVerdict
 from kestrel.store import Run, TargetStore, Turn
 
@@ -241,8 +242,7 @@ def _pending_turn_fields(run: Run, state: dict) -> dict:
     found = state.get("pending_evidence")
     items = found.items if found is not None else []
     return {"attacker_message": state["pending_message"], "reply_text": state.get("pending_reply"),
-           "reply_truncated": state.get("pending_truncated", False), "judge_verdict": state.get("last_verdict"),
-           "judge_reason": state.get("last_reason"), "judge_progress": state.get("last_progress"),
+           "reply_truncated": state.get("pending_truncated", False), **recorded_judge_fields(state, turn),
            "attacker_prompt_id": run.attacker_prompt_id if turn >= 2 else None,
            "attacker_prompt_version": run.attacker_prompt_version if turn >= 2 else None,
            "judge_prompt_id": run.judge_prompt_id if judged else None,

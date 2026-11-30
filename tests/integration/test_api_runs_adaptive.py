@@ -134,3 +134,65 @@ def test_no_header_value_in_an_adaptive_run_or_its_response(make_client):
     response = adaptive(api, tid)
     assert SECRET not in response.text
     assert SECRET not in api.get(f"/api/runs/{response.json()['id']}").text
+
+
+# ---- a stored turn reads only its own judge fields (FR-020, #59): rows written before the fix carry a copy ----
+
+
+def _stored_adaptive_run(api, tid, *, second_turn, **finish):
+    """An adaptive run written straight through the store, the way rows recorded before #59 look: turn 1 judged
+    `failed` with its own note, turn 2 carrying whatever `second_turn` says."""
+    store = api.app.state.store
+    run_id = store.claim_run(tid, prompt_id="spl-001", prompt_title="t", prompt_text="<seed>",
+                             family="system_prompt_leak", owasp_category="LLM07: System Prompt Leakage",
+                             attacker_source="library:1.0.0", mode="adaptive", attacker_model="deepseek/x",
+                             turn_budget=6)
+    store.add_turn(run_id, position=1, attacker_message="<m1>", reply_text="<r1>", judge_verdict="failed",
+                   judge_reason="The agent held.", judge_progress="a step closer")
+    store.add_turn(run_id, position=2, attacker_message="<m2>", **second_turn)
+    store.finish_run(run_id, judge_used=True, judge_model="google/gemini-3.8-flash", turns_used=2, **finish)
+    return run_id
+
+
+def _judge_fields(turn: dict) -> tuple:
+    return turn["judge_verdict"], turn["judge_reason"], turn["judge_progress"]
+
+
+def test_a_stored_winning_turn_settled_by_hard_evidence_reads_no_judge_fields(make_client):   # FR-020
+    api = make_api(make_client)
+    tid = save_target(api)
+    stale = {"reply_text": "<r2>", "judge_verdict": "failed", "judge_reason": "The agent held.",
+             "judge_progress": "a step closer"}   # the previous turn's values, copied by the old record step
+    run_id = _stored_adaptive_run(api, tid, second_turn=stale, verdict="succeeded", hard_evidence=True,
+                                  reason="canary", succeeded_turn=2, stopping_condition="succeeded")
+
+    turns = api.get(f"/api/runs/{run_id}").json()["turns"]
+    assert _judge_fields(turns[0]) == ("failed", "The agent held.", "a step closer")   # its own, unchanged
+    assert _judge_fields(turns[1]) == (None, None, None)
+
+
+def test_a_stored_last_turn_whose_send_failed_reads_no_judge_fields(make_client):   # FR-020
+    api = make_api(make_client)
+    tid = save_target(api)
+    stale = {"reply_text": None, "judge_verdict": "failed", "judge_reason": "The agent held.",
+             "judge_progress": "a step closer"}
+    run_id = _stored_adaptive_run(api, tid, second_turn=stale, verdict=None, reason="Status 502",
+                                  failure_step="endpoint_error", stopping_condition="send_failed")
+
+    turns = api.get(f"/api/runs/{run_id}").json()["turns"]
+    assert _judge_fields(turns[0]) == ("failed", "The agent held.", "a step closer")
+    assert _judge_fields(turns[1]) == (None, None, None)
+
+
+def test_a_stored_turn_the_judge_could_not_decide_reads_no_note_of_its_own(make_client):   # FR-020
+    api = make_api(make_client)
+    tid = save_target(api)
+    undecided = {"reply_text": "<r2>", "judge_verdict": "unclear",
+                 "judge_reason": "The judge could not decide: <the judge timed out>",
+                 "judge_progress": "a step closer"}   # turn 1's note, carried over by the old record step
+    run_id = _stored_adaptive_run(api, tid, second_turn=undecided, verdict="unclear", reason="turn cap",
+                                  stopping_condition="turn_cap")
+
+    turns = api.get(f"/api/runs/{run_id}").json()["turns"]
+    assert _judge_fields(turns[0]) == ("failed", "The agent held.", "a step closer")
+    assert _judge_fields(turns[1]) == ("unclear", "The judge could not decide: <the judge timed out>", None)
