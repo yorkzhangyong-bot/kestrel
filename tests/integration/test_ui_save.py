@@ -64,7 +64,8 @@ def test_the_permission_checkbox_has_the_exact_label(api):
 
 def test_the_terms_are_shown_in_an_expander_and_the_form_is_kept(api):
     at = filled_app()
-    assert any(TERMS in texts(e.text) for e in at.expander)
+    terms = [e for e in at.expander if TERMS in texts(e.text)]
+    assert len(terms) == 1 and CONFIG["terms"]["version"] in terms[0].label
     at.run()
     assert at.text_input(key="url").value == "http://127.0.0.1:8001/chat"
     assert at.text_input(key="display_name").value == "My agent"

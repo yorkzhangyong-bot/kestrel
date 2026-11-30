@@ -17,6 +17,10 @@ rewrites this file for the whole feature (tasks.md T050).
 | FR-010, SC-001 | `tests/unit/test_control_inventory.py` |
 | FR-008, FR-042 | `tests/integration/test_ui_status_bar.py` |
 | FR-041, SC-005 | `tests/integration/test_ui_plain_text.py` |
+| FR-010, FR-011 | `tests/integration/test_ui_targets_page.py` (the connection-test prompt, the saved-targets table, the done message — inventory rows 30, 33, 34) |
+| FR-010, FR-013 | `tests/integration/test_ui_experiments_page.py` (the full experiment request, the result card in its running, finished, stopped-early and report-unavailable states — rows 81, 82, 84, 86, 87, 88) |
+
+Every part-1 inventory row is proved offline; no row depends on the browser suite alone (review round 1, finding 1).
 
 ## Ids justified outside tests
 

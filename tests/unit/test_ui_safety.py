@@ -44,13 +44,20 @@ def _enclosing_functions(tree: ast.Module) -> dict[int, str]:
     return owner
 
 
+def _is_html_call(node: ast.Call) -> bool:
+    """`st.html(...)`, `components.html(...)` and `st.components.v1.html(...)` render HTML without the keyword."""
+    return isinstance(node.func, ast.Attribute) and node.func.attr == "html"
+
+
 def test_html_is_enabled_only_at_the_allowed_sites():  # FR-042, FR-043, SC-005
-    sites = []
+    sites, html_calls = [], []
     for path, tree in trees():
         owner = _enclosing_functions(tree)
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
+            if _is_html_call(node):
+                html_calls.append((path.name, owner.get(id(node))))
             for keyword in node.keywords:
                 if keyword.arg == "unsafe_allow_html" and isinstance(keyword.value, ast.Constant) \
                         and keyword.value.value is True:
@@ -58,6 +65,7 @@ def test_html_is_enabled_only_at_the_allowed_sites():  # FR-042, FR-043, SC-005
     assert sites, "the CSS block is injected with unsafe_allow_html=True"
     assert all(name == "screen.py" and function in HTML_SITES for name, function in sites), sites
     assert {function for _, function in sites} == HTML_SITES
+    assert all(name == "screen.py" and function in HTML_SITES for name, function in html_calls), html_calls
 
 
 def test_the_deprecated_full_width_option_appears_nowhere():  # FR-046, SC-006

@@ -2,6 +2,7 @@
 stubbed (016/FR-004 to 016/FR-015, 016/FR-017, 016/FR-045, 016/FR-055). Every assertion is on a key, an element
 type, a count or the data the stubs supplied — never a sentence or a heading."""
 import ast
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -295,3 +296,76 @@ def test_the_profile_and_experiment_api_errors_are_shown(api):  # FR-010
     api.result = _error("result failed")
     at = at.run()
     assert "result failed" in [e.value for e in at.error]
+
+
+# ---- the captions and the pending turn the inventory names (rows 38, 43, 57, 75, 76; FR-010, FR-012, FR-014) ----
+
+
+def test_the_adaptive_caption_names_the_attacker_or_says_none_is_configured(api):  # FR-012 (row 38)
+    at = loaded().radio(key="attack_mode").set_value("Adaptive").run()
+    captions = [c.value for c in at.main.caption]
+    assert any(CONFIG["attacker"]["model"] in c and str(CONFIG["adaptive"]["max_turns"]) in c for c in captions)
+    assert screen.NO_ATTACKER_CAPTION not in captions
+    assert at.button(key="run_button").disabled is False
+
+    api.config = {**CONFIG, "attacker": {"model": None, "configured": False}}
+    at = loaded().radio(key="attack_mode").set_value("Adaptive").run()
+    assert screen.NO_ATTACKER_CAPTION in [c.value for c in at.main.caption]
+    assert at.button(key="run_button").disabled is True
+
+
+def test_the_no_target_caption_shows_only_without_a_target(api):  # FR-012 (row 43)
+    at = fresh()
+    assert screen.NO_TARGET_CAPTION in [c.value for c in at.main.caption]
+    assert at.button(key="run_button").disabled is True
+    at = at.selectbox(key="target_select").select(1).run()
+    assert screen.NO_TARGET_CAPTION not in [c.value for c in at.main.caption]
+    assert at.button(key="run_button").disabled is False
+
+
+def test_a_paused_run_shows_its_pending_turn_and_message(api):  # FR-010 (row 57)
+    paused = {**RUN_DETAIL, "id": 9, "mode": "adaptive", "status": "in_progress", "verdict": None,
+              "hard_evidence": False, "judge_used": False, "judge_model": None, "reason": None, "finished_at": None,
+              "replayable": False, "replay_blocked_reason": "A run still in progress can't be replayed.",
+              "run_state": "paused", "idle_stop_at": "2026-12-01T14:00:00Z",
+              "pending_turn": {"turn": 3, "interrupt_id": "abc", "message": "<drafted message>"}}
+    at = loaded()
+    at.session_state["run_result"] = paused
+    at = at.run()
+    assert "<drafted message>" in [c.value for c in at.code]
+    assert any(re.search(r"\b3\b", c.value) for c in at.main.caption)   # the pending turn's number
+    assert any("2026-12-01" in c.value for c in at.main.caption)        # the idle deadline
+    keys = {b.key for b in at.button if b.key}
+    assert {"approve_button_result_9", "run_to_end_button_result_9", "decide_stop_button_result_9"} <= keys
+
+
+def test_the_profile_tab_shows_its_states_counts_and_summaries(api):  # FR-014 (row 75)
+    at = on(fresh(), "results")
+    assert screen.PROFILE_NO_TARGET_CAPTION in [c.value for c in at.main.caption]
+
+    api.profile = {"target_id": 1, "total_runs": 0, "by_family": [], "by_verdict": [], "recent": []}
+    at = on(loaded(), "results")
+    assert screen.PROFILE_NO_RUNS_CAPTION in [c.value for c in at.main.caption]
+
+    api.profile = PROFILE
+    at = on(loaded(), "results")
+    captions = [c.value for c in at.main.caption]
+    assert screen.PROFILE_NO_RUNS_CAPTION not in captions
+    assert any(re.search(rf"\b{PROFILE['total_runs']}\b", c) for c in captions)
+    texts = [t.value for t in at.text]
+    for count in PROFILE["by_family"]:
+        assert f"{count['family']}: {count['count']}" in texts
+    for count in PROFILE["by_verdict"]:
+        assert f"{count['verdict']}: {count['count']}" in texts
+    assert [r["summary"] for r in PROFILE["recent"]] == [c.value for c in at.code if c.value == "held once"]
+
+
+def test_the_report_tab_shows_its_empty_states(api):  # FR-014 (row 76)
+    at = on(fresh(), "results")
+    assert screen.REPORT_NO_TARGET_CAPTION in [c.value for c in at.main.caption]
+    assert not [b for b in at.button if b.key == "generate_report"]
+
+    api.runs = []
+    at = on(loaded(), "results")
+    assert screen.REPORT_NO_RUNS_CAPTION in [c.value for c in at.main.caption]
+    assert not [b for b in at.button if b.key == "generate_report"]
