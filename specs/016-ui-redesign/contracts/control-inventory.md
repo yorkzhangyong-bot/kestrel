@@ -6,8 +6,10 @@ pull request must prove it, and the test that proves it survived. Keys are today
 names a test function as `<file>::<test>`; a name marked *(new)* is written by this feature (`tasks.md` says in
 which part). **One rule** (`tests/unit/test_control_inventory.py`, review round 1 finding 16): the test parses
 every table below and asserts that each row whose Part is at most the test module's `CURRENT_PART` constant (`1`
-on the part-1 branch, raised to `2` by part 2) names at least one test function that exists in `tests/`, so a row
-can never point at a test that was renamed or dropped; the behaviour itself is what those tests assert.
+on the part-1 branch, raised to `2` by part 2) names at least one `<file>::<test>` reference and that every
+reference it names is a `def <test>` in that file under `tests/`, so a row can never point at a test that was
+renamed or dropped (a row of a later part may name tests that do not exist yet; a row of the current part may
+not); the behaviour itself is what those tests assert.
 
 Behaviour column rule: "as today" means the same API call with the same payload, the same disabled conditions,
 the same wording and the same ordering and empty states as the file at `c006c76`. Rows 47–69 (the run view) are
@@ -132,7 +134,7 @@ reachable on both Attack and Results through the one run view component (FR-010)
 | 83 | 1 | Experiments tab | Arm editors A and B: attacker model, judge model, retrieval, turn cap, token budget, write back | `arm_a_attacker`, `arm_a_judge`, `arm_a_retrieval`, `arm_a_turns`, `arm_a_tokens`, `arm_a_writeback` and the `arm_b_` set | Experiments · setup card | `tests/integration/test_ui_experiments.py::test_experiments_section_and_arm_editors_render`; `tests/integration/test_ui_experiments.py::test_start_sends_two_arms_and_shows_the_comparison` |
 | 84 | 1 | Experiments tab | "Retrieval on/off only affects adaptive mode." caption | — | Experiments · setup card | `tests/integration/test_ui_experiments.py::test_experiments_section_and_arm_editors_render` |
 | 85 | 1 | Experiments tab | Start experiment (primary; disabled without a target) | `exp_start` | Experiments · setup card | `tests/integration/test_ui_experiments.py::test_start_sends_two_arms_and_shows_the_comparison` |
-| 86 | 1 | Experiments tab | Status line `Experiment #N: status — x/y runs`; Refresh; "Running… click Refresh to update." | `exp_refresh` | Experiments · result card | `tests/integration/test_ui_experiments.py::test_start_sends_two_arms_and_shows_the_comparison`; `tests/integration/test_ui_experiments_extras.py::test_a_running_experiment_shows_its_progress_bar` *(new)* |
+| 86 | 1 | Experiments tab | Status line `Experiment #N: status — x/y runs`; Refresh; "Running… click Refresh to update." | `exp_refresh` | Experiments · result card | `tests/integration/test_ui_experiments.py::test_start_sends_two_arms_and_shows_the_comparison`; `tests/integration/test_ui_pages.py::test_the_profile_and_experiment_api_errors_are_shown` *(new)* (row 89 adds the part-2 running-state proof) |
 | 87 | 1 | Experiments tab | Comparison: per arm Confirmed success, Suspected success, Mean tokens, Cost; the CI caption; the diff caption; the caveat warning; the stopped-early info | — | Experiments · result card | `tests/integration/test_ui_experiments.py::test_start_sends_two_arms_and_shows_the_comparison` |
 | 88 | 1 | Experiments tab | Download report (Markdown) / "Report unavailable." | `exp_download` | Experiments · result card | `tests/integration/test_ui_experiments.py::test_start_sends_two_arms_and_shows_the_comparison` |
 | 89 | 2 | — (new) | Progress bar, arm chart, past-experiments table | — | Experiments · result card and beneath | `tests/integration/test_ui_experiments_extras.py::test_a_running_experiment_shows_its_progress_bar` *(new)*; `tests/integration/test_ui_experiments_extras.py::test_the_arm_chart_and_past_experiments_follow_the_api` *(new)* |

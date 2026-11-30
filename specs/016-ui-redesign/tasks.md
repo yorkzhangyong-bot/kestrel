@@ -69,8 +69,9 @@ part is the coordinator's delivery step recorded in plan.md, not a task.
       equals `f"{name} · {url}"` and no option label changes after a run finishes) (016/FR-007);
       `test_each_page_has_the_reference_column_layout` (the **top-level rows of each page's main area**, read as
       the direct children of `at.main` after the status bar: Attack one `columns` block with two columns;
-      Results a five-column metrics row, a two-column row and a `tabs` block with three tabs; Experiments and
-      Targets one two-column row — inner column rows of the cards and the run view are not counted) (016/FR-004);
+      Results a metrics row — four columns in part 1, today's cards; T040/T041 raise it to five and add the
+      two-column heat-map/chart row — and a `tabs` block with three tabs; Experiments and Targets one two-column
+      row — inner column rows of the cards and the run view are not counted) (016/FR-004);
       `test_the_config_error_stops_every_page` (016/FR-009); `test_a_loader_notice_shows_on_every_page`
       (`list_runs` raising → the notice `st.warning` on Attack and Results) (016/FR-009);
       `test_the_attack_page_without_a_library_says_so` (016/FR-012);
@@ -79,7 +80,9 @@ part is the coordinator's delivery step recorded in plan.md, not a task.
       `views/targets.py` with a loaded target) (016/FR-011, 016/FR-017);
       `test_the_results_page_carries_the_cards_and_three_tabs` (four metrics, tabs Runs/Report/Profile, the
       `generate_report` button with runs) (016/FR-014); `test_the_run_button_is_disabled_while_a_run_is_pending`
-      (`pending_run` set → `run_button` disabled on the pass that renders it) (016/FR-015);
+      (`pending_run` set → `run_button` disabled on the pass that renders it; `screen.run_pending_run` is stubbed
+      to a no-op for that pass, since the real runner would claim the run and rerun before the tree is read)
+      (016/FR-015);
       `test_header_values_stay_masked_with_their_placeholders` (`header_value_0` is a password input; its
       placeholder is `screen.STORED_PLACEHOLDER` / `screen.UNREADABLE_PLACEHOLDER` for a stored / unreadable
       header) (016/FR-045); `test_the_hard_caps_expander_is_read_only` (Adaptive mode: an expander containing three
@@ -160,7 +163,11 @@ test finds every part-1 row's test; the persistence tests pass.
       before driving the form, assertions unchanged: `tests/integration/test_ui_connection.py`,
       `tests/integration/test_ui_manage.py`, `tests/integration/test_ui_save.py`, the form half of
       `tests/integration/test_ui_experience.py`, `tests/unit/test_ui_needs_attention.py` (the picker is in the
-      sidebar on every page; the runs-table half switches to `views/results.py`) (016/FR-047).
+      sidebar on every page; the runs-table half switches to `views/results.py`) (016/FR-047). One structural
+      exception the Targets card's two new expanders force: `tests/integration/test_ui_save.py::
+      test_the_terms_are_shown_in_an_expander_and_the_form_is_kept` asserted the terms expander was the page's
+      only expander (`[e.label for e in at.expander] == [...]`); it now asserts that an expander on the page
+      carries the config's terms text in its `text` elements (the same control, the same data, no exact list).
 - [ ] T011 [P] [US1] Update the Attack-page tests (Attack is the default page, so the run flow needs no switch;
       opening a run from the Runs table switches to `views/results.py` first): `tests/integration/test_ui_attack.py`,
       `tests/integration/test_ui_adaptive.py`, `tests/integration/test_ui_replay.py`,
@@ -170,7 +177,11 @@ test finds every part-1 row's test; the persistence tests pass.
       `views/experiments.py`: `tests/integration/test_ui_runs.py`, `tests/integration/test_ui_runs_adaptive.py`,
       `tests/integration/test_ui_headline_cards.py`, `tests/integration/test_ui_report.py`, the profile half of
       `tests/integration/test_ui_experience.py`, `tests/integration/test_ui_experiments.py`,
-      `tests/integration/test_ui_prompt_versions.py` (sidebar, any page); assertions unchanged (016/FR-047).
+      `tests/integration/test_ui_prompt_versions.py` (sidebar, any page); assertions unchanged (016/FR-047). One
+      structural exception the page split forces: `tests/integration/test_ui_experiments.py::
+      test_experiments_section_and_arm_editors_render` asserted an "Experiments" entry in `at.tabs`; Experiments
+      is a page now, so it asserts the keyed `exp_start` button is present on `views/experiments.py` instead (a
+      key, never a heading).
 - [ ] T013 [P] [US1] Update the e2e AppTest driver `tests/e2e/conftest.py::fill_form` to `switch_page(
       "views/targets.py")` after `at.run()` and before filling, and the six UI-driving e2e tests
       (`tests/e2e/test_us1_connection.py`, `test_us2_save.py`, `test_us1_attack.py`, `test_us1_adaptive.py`,
@@ -200,7 +211,9 @@ test finds every part-1 row's test; the persistence tests pass.
       text in a "Prompt text" expander rendered `expanded=True` as `st.code`, the read-only "Hard caps" expander
       with three `st.text` lines from `config["adaptive"]` in Adaptive mode beside today's caption, `run_button`
       with `width="stretch"`) and the `run_notice`; right today's `render_run_result(detail, judge, "result")`
-      over the run selection (in part 1 the selection is `run_result` or the run opened through "Open a run");
+      over the run selection (in part 1 the shown run is `run_selection` when set — a finished run, the "Open a
+      run" choice or the source link — else `run_result` when a test or an action placed one without a
+      selection, else nothing; the detail is `run_result` when its id matches, else `api_client.get_run`);
       the page body pops `pending_switch` and calls `st.switch_page(...)` when set; then `run_pending_run`,
       `run_pending_replay`, `run_pending_resume`, `run_pending_stop`, `run_pending_decision` (016/FR-012,
       016/FR-015, 016/FR-023, 016/FR-055, research D24, D27). T011 and T004's link test pass.
@@ -245,7 +258,7 @@ test finds every part-1 row's test; the persistence tests pass.
       `test_the_status_bar_counts_and_escapes` (a mixed run list: confirmed/suspected counts by `finding` +
       `hard_evidence`, the run count, the newest finding's class and start time, the attention-set count over
       `run_state in {paused, resumable, stoppable}`; a target named with markup appears escaped in the
-      `at.markdown` value and no raw tag appears anywhere), `test_the_status_bar_is_neutral_without_a_target`,
+      `at.markdown` value and the raw tag appears in no markdown value), `test_the_status_bar_is_neutral_without_a_target`,
       `test_the_status_bar_is_on_every_page` (016/FR-008, 016/FR-042).
 - [ ] T023 [P] [US5] Write `tests/integration/test_ui_plain_text.py` (`FEATURE = "016"`): a reply, an attacker
       message, a judge note, an evidence detail, a log line, a memory summary, a pending message and a
@@ -649,7 +662,8 @@ T046 tests/e2e/test_us016_pages.py | T047 browser suite
 1. **Part 1 is the MVP**: after Phase 3 the screen looks like the reference's four pages and does exactly what it
    did; Phase 4 adds the status bar and proves the plain-text rule; Phase 5 ships it. The offline suite must pass
    with only `switch_page` edits to the existing tests — any other edit to a pre-existing assertion is a behaviour
-   change and a defect.
+   change and a defect, except the two structural replacements T010 and T012 name (the "Experiments" tab that is
+   now a page; the terms expander that is no longer the only expander on its page).
 2. **Part 2** builds the labels and banners first (two tables, one contract test), then the run view on top of
    them, then the Results page on top of the run view, then the extras, the assertion sweep and the safety half,
    the e2e and the browser suite.

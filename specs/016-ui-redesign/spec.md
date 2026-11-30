@@ -277,7 +277,11 @@ part 2 appends one separate badge block).
 7. **Given** a user has typed into the Targets form and switches to Attack and back, **When** the Targets page
    renders again, **Then** the typed values are still there.
 8. **Given** today's offline test suite, **When** it is updated to switch to the page a control lives on before
-   driving it, **Then** every test passes with the same assertions it makes today.
+   driving it, **Then** every test passes with the same assertions it makes today, except the two structural
+   assertions the page split itself invalidates — an "Experiments" tab that is now a page, and the terms expander
+   being the only expander on its page, which the Targets card's auth-header and canary expanders end — each
+   replaced by an equally strict check on the same control (the keyed Start button; the terms text inside an
+   expander), named in the tasks (FR-047).
 
 ---
 
@@ -511,9 +515,9 @@ inspection that HTML is enabled only at the four allowed sites.
   `docs/ui/` still shows the theme.
 - **FR-004**: The application MUST match the reference's layout: the four pages, the sidebar contents, the
   two-column arrangement of Attack (setup left, run view right), Experiments (setup left, result right) and Targets
-  (form left, connection test and saved targets right), the Results page's cards row, heat map beside the chart and
-  the three tabs, the bordered cards, the status bar at the top of every page, and the reference's proportions as
-  recorded in the layout contract.
+  (form left, connection test and saved targets right), the Results page's cards row and the three tabs (part 1;
+  part 2 adds the heat map beside the chart between them), the bordered cards, the status bar at the top of every
+  page, and the reference's proportions as recorded in the layout contract.
 
 **Pages and sidebar (part 1)**
 
@@ -783,7 +787,11 @@ inspection that HTML is enabled only at the four allowed sites.
   sentence or a heading. Untouched existing message assertions stay, because requirement 3 keeps those messages
   and the browser suite keeps its assertions; an existing assertion that part 2's contract changes (a banner
   sentence, a run-list verdict word) is replaced by an equally strict one on the contract value, never by a
-  looser check.
+  looser check. Part 1 changes exactly two pre-existing structural assertions, both invalidated by the page split
+  itself and both named in the tasks: the "Experiments" tab check (the tab is now a page: the keyed Start button
+  on that page is checked instead) and the "only expander on the page" check of the terms expander (the Targets
+  card now has two more: the terms text inside an expander is checked instead); every other pre-existing
+  assertion stays as it is.
 - **FR-048**: Every new behaviour of this feature MUST be covered by a test written before its implementation, each
   test citing this feature; tests for the theme, the CSS and the label colours compare the application against the
   reference copy and the contract table, never against prose.
