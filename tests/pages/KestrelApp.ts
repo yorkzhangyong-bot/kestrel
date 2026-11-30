@@ -194,6 +194,8 @@ export class KestrelApp {
   /** Add a canary row in the Targets form (opens Targets first). */
   async addCanary(value: string): Promise<void> {
     await this.openPage('Targets');
+    // The rows stream in before the Add button of the same expander: once it is visible, the count is final.
+    await expect(this.addCanaryButton).toBeVisible();
     const before = await this.canaryInputs.count();
     await this.addCanaryButton.click();
     await expect(this.canaryInputs).toHaveCount(before + 1);
@@ -204,6 +206,7 @@ export class KestrelApp {
   }
 
   async canaryValues(): Promise<string[]> {
+    await expect(this.addCanaryButton).toBeVisible();   // the rows above it have been drawn by then
     return this.canaryInputs.evaluateAll((inputs) => inputs.map((input) => (input as HTMLInputElement).value));
   }
 
