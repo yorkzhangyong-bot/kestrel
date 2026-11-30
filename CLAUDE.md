@@ -18,7 +18,9 @@ default `google/gemini-3.8-flash`.
 - `src/kestrel/` — `api/` (FastAPI), `attack/` (LangGraph adaptive loop), `attacks/` (library), `connection/`
   (target transport + address guard), `experience/` (ChromaDB store), `experiments/` (007 A/B harness), `judge/`,
   `report/`, `store.py` (SQLite), `settings.py`, `runs.py`, `secrets.py`.
-- `ui/` — Streamlit `app.py` + `api_client.py`; the UI only calls the API, never holds logic.
+- `ui/` — Streamlit `app.py` (entry point: page config, CSS, bootstrap, sidebar, `st.navigation`), `views/` (one
+  file per page: attack, results, experiments, targets — never a folder named `pages`), `screen.py` (everything
+  shared) + `api_client.py`; the UI only calls the API, never holds logic.
 - `targets/hs_code/` — sacrificial CargoLint HS-6 target (test support only).
 - `tests/` — `unit/` + `integration/` (offline, no keys); `e2e/` (marker `e2e`); `eval/` (marker `judge_eval`).
   Both markers are excluded from the offline suite. `e2e` and the judge half of `eval/` need `OPENROUTER_API_KEY`;
@@ -116,6 +118,45 @@ When you discover something durable about this repo — a gotcha, a command, a c
 same commit. Before opening any implementation PR, review this file and add anything learned during the feature.
 
 ## Learned notes
+- 2026-11-30 — **Streamlit UI redesign, part 1 (016): pages, persistence, the status bar.** The screen is an entry
+  point `ui/app.py` (page config, `screen.inject_css()`, `screen.bootstrap()`, `screen.render_sidebar()`,
+  `st.navigation([...]).run()`), four **file** pages under `ui/views/` and one shared module `ui/screen.py`; a page
+  file is three lines (`import screen; screen.render_<page>_page(...)`). **Never a folder named `pages`** beside the
+  entry point: `AppTest` resets `PagesManager.uses_pages_directory` on every run and, when `ui/pages/` exists, runs
+  the page file alone through the legacy multipage path — the entry point, the sidebar, the bootstrap and the CSS
+  never run (`tests/integration/test_ui_boundary.py` fails on it). AppTest gotchas, all probed on 1.66.1:
+  `at.switch_page("views/x.py")` must follow a first `run()` and sticks — every later `run()` requests the page of
+  the **last `switch_page` call**, so after the app itself switches from the body (`st.switch_page` behind the
+  `pending_switch` flag the "Replay of run #N" link sets on Attack) the tree of that one run shows the target page,
+  but the next plain `run()` is back on the page last switched to; a test that continues on Results calls
+  `switch_page` again. A page switch in a **callback** raises `StreamlitPageNotFoundError`: set a flag in the
+  callback, switch in the page body. `st.columns` appear in `at.main.children` as one `flex_container` node whose
+  children are `column` nodes (`tabs` as `tab_container` → `tab`); the CSS block and the status bar are the first
+  two `markdown` nodes of main. `st.image(path)` resolves a relative path against the process cwd, not the script.
+  **Persistence**: every keyed widget of the target form, the attack setup, the experiments form and the "Open a
+  run" selectbox carries `persist_state="session"` (the string; `True` raises), so typed values survive a page
+  switch; writing a persisted widget's key from a callback while another page is open (what `fill_form` does) sets
+  it for the next render. The kept `ask_before_each_turn` tick stays True after Mode goes back to Single-turn, and
+  the API 422s a single-turn request with the flag true — `start_run` sends `is_adaptive and bool(tick)`. **Run
+  selection**: one session key `run_selection` both pages show, set by `remember_result` (run/resume/stop/decision
+  responses), the selectbox's `on_change` (`select_run`) and the source link (`open_source_run`), cleared with
+  `open_run` by `fill_form` (a persisted selectbox keeps its value across a same-options target switch otherwise);
+  `reseed_open_run` writes `open_run` before the selectbox renders so the picker and the opened run never
+  disagree; the Attack page shows `run_selection`, else `run_result` (a test can inject one without a selection).
+  The run view's key prefixes stay `result` (Attack) and `opened` (Results). **HTML**: `unsafe_allow_html=True`
+  only inside `inject_css` and `status_bar` in part 1 (`heat_map` and `badge` in part 2), enforced by
+  `tests/unit/test_ui_safety.py` over every file under `ui/`; the status bar escapes every value with
+  `html.escape(..., quote=True)` and reads only the target name and the run list's fields; run-derived text stays in
+  `st.text`/`st.code`. `test_ui_safety.py` also pins the `api_client` allow-list (24 functions + `ApiError` +
+  `base_url`) and `width="stretch"` over `use_container_width`. The pre-existing UI tests gained only a
+  `switch_page` each, except two structural assertions the split invalidated (the "Experiments" tab is a page; the
+  terms expander is no longer the page's only expander). **Browser suite**: `tests/pages/navigation.ts::openPage`
+  clicks the `stSidebarNav` link (accessible name = the page title; material icons are `aria-hidden`) and waits for
+  `aria-current="page"`; after `page.reload()` the session is new but the URL path keeps the page, so a spec that
+  then expects the Run button calls `openPage('Attack')` first; `selectTarget` asserts the target name in the
+  status bar (`.kbar b`) because the display name now lives on Targets; the run-view helpers (`selectRun`,
+  `ReplayPanel.selectRunByAge`, `ReportPanel.open`) open Results themselves and the form helpers open Targets. A
+  fresh worktree has no `node_modules`: `npm ci` before `npx playwright test --list`.
 - 2026-11-13 — **Prompt registry (009, after the PR #19 review).** Every model-facing prompt (attacker per
   family, judge, recommender) is a file `src/kestrel/prompts/<id with ':'→'_'>.v<N>.md` with a two-line YAML
   front-matter (`id`, `version`) — plus, since feature 013, one **optional** third key `framing`, which only a

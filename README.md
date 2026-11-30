@@ -140,7 +140,7 @@ never an auth header value, the target URL or name, an attack message or a reply
 `Select-String '"event":"'` (PowerShell) or `grep '"event":"'` (bash); set `KESTREL_LOG_FORMAT=text` to read the same
 fields as `ts level event key=value …`.
 
-On the screen, open any run (Runs tab → **Open a run**, or right after a run) and expand **Log**: the run's own lines
+On the screen, open any run (Results page → Runs tab → **Open a run**, or right after a run on the Attack page) and expand **Log**: the run's own lines
 as a table (time, event, turn, model, prompt, latency, tokens, cost) and as raw JSON. The API serves them at
 `GET /api/runs/{id}/log`.
 

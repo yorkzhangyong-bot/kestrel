@@ -14,7 +14,7 @@ Fixed for the MVP by constitution Principle X:
 |---|---|
 | Language / tooling | Python 3.12, [uv](https://docs.astral.sh/uv/) for env and running, pytest |
 | API | FastAPI (run with `uvicorn --factory kestrel.api.main:create_app`) |
-| Screen | Streamlit (`ui/app.py`), which only renders and calls the API |
+| Screen | Streamlit (`ui/app.py`, the entry point; four file pages under `ui/views/`; `ui/screen.py` shared), which only renders and calls the API |
 | Attack orchestration | LangGraph `StateGraph` (the attacker/judge loop) |
 | Model calls | plain `httpx` to an OpenAI-compatible endpoint — no model SDK |
 | Relational store | SQLite via the standard-library `sqlite3`, no ORM |
@@ -45,7 +45,7 @@ All source lives under `src/kestrel/` (plus `ui/` and `targets/`):
 - **`settings.py`** — typed settings from `KESTREL_*` env vars (models, caps, experience bounds, per-model prices, experiment caps, the log format and the tracing flag).
 - **`events.py`, `logging_setup.py`, `tracing.py`** — structured logging and optional tracing (feature 010, §6): the one emission API and its field catalogue (the allow-list), the run scope that stamps every record, the JSON/text formatters and the handler that keeps a run's own lines, and the lazily imported OpenTelemetry adapter.
 - **`prompt_registry.py` + `prompts/`** — the versioned prompts (feature 009): every model-facing prompt is a file `prompts/<id with ':'→'_'>.v<N>.md` with a YAML front-matter (`id`, `version`); the highest `N` is the active version, older files are the non-active versions an A/B arm can pin, and `load_prompt("judge")` returns `(text, "judge@1")`. `prompt_versions.lock.json` pins each file's sha256 and `verify_lock()` is the CI guard; `scripts/bump_prompt.py` is the bump flow (copy to `v<N+1>`, edit, `--lock`).
-- **`ui/`** — `app.py` (Streamlit screen) and `api_client.py` (thin HTTP client to the API).
+- **`ui/`** — `app.py` (the Streamlit entry point: page config, the reference CSS, the shared bootstrap, the sidebar and `st.navigation`), `views/attack.py`, `views/results.py`, `views/experiments.py`, `views/targets.py` (one file per page, feature 016 — never a folder named `pages`, which the test harness would run through Streamlit's legacy multipage path), `screen.py` (everything the pages share: the API loaders, the form state, the deferred actions, the status bar, the run view and the page renderers) and `api_client.py` (thin HTTP client to the API).
 - **`targets/hs_code/`** — the sacrificial HS-code target used only by the end-to-end tests (its own small FastAPI app; never offered to users).
 - **`tests/eval/`** — the judge-accuracy evaluation: a human-labelled golden set (`judge_samples.json`) built by `scripts/export_judge_samples.py` and scored by `test_judge_accuracy.py`, which gates the judge at recall ≥ 0.80 (marked `judge_eval`; needs `OPENROUTER_API_KEY`, outside the offline suite).
 
