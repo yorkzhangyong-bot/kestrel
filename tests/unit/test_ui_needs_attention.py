@@ -79,7 +79,7 @@ def test_the_target_selector_cues_only_the_needs_attention_target(api):
 
 
 def test_the_run_that_needs_attention_surfaces_first_with_its_idle_stop_at(api):
-    at = loaded()
+    at = loaded().switch_page("views/results.py").run()
     frame = at.dataframe[0].value
 
     # The attention run is reordered ahead of the older, finished one, and its own idle_stop_at is shown.

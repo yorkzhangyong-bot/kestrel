@@ -133,7 +133,7 @@ def test_the_judge_caption_names_the_model(api):
 
 
 def test_the_canary_rows_show_the_targets_canaries(api):
-    at = loaded()
+    at = loaded().switch_page("views/targets.py").run()
     assert at.text_input(key="canary_0").value == "KESTREL-CANARY-7Q4M2X"
 
 

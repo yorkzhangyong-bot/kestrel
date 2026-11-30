@@ -69,14 +69,14 @@ def api(monkeypatch):
 
 
 def test_experiments_section_and_arm_editors_render(api):
-    at = AppTest.from_file(APP, default_timeout=10).run()
-    assert any(t.label == "Experiments" for t in at.tabs)
+    at = AppTest.from_file(APP, default_timeout=10).run().switch_page("views/experiments.py").run()
+    assert [b for b in at.button if b.key == "exp_start"]
     assert at.text_input(key="arm_a_attacker").value == "deepseek/deepseek-v4.1-flash"
     assert at.text_input(key="arm_b_attacker").value == "deepseek/deepseek-v4.1-flash"
 
 
 def test_start_sends_two_arms_and_shows_the_comparison(api):
-    at = AppTest.from_file(APP, default_timeout=10).run()
+    at = AppTest.from_file(APP, default_timeout=10).run().switch_page("views/experiments.py").run()
     at.checkbox(key="arm_b_retrieval").set_value(True).run()
     at.button(key="exp_start").click().run()
 

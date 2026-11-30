@@ -90,6 +90,7 @@ test('1. shows a canary evidence item on the run page [FR-005, FR-039]', async (
 
   // The reopened run after a reload renders the same item from the stored data.
   await page.reload();
+  await app.openPage('Attack');
   await expect(app.runButton).toBeVisible();
   await app.selectTarget(target);
   await app.selectRun(runLabel(run));
@@ -358,6 +359,7 @@ test("8. shows confirmed labels in the run list's Evidence column [FR-040]", asy
   const evidence = new EvidencePanel(page);
   await app.goto();
   await app.selectTarget(target);
+  await app.openPage('Results');
 
   // The runs table's accessible name is its `alt` text (the canvas cells themselves stay with the integration test).
   await expect(page.getByRole('region', { name: "This target's attack runs, newest first" })).toBeVisible();

@@ -103,6 +103,7 @@ test('9. keeps a target\'s runs after a full page reload [US2.3, FR-029, SC-010]
   await expect(app.alerts.first()).toHaveText('Attack succeeded · confirmed by canary');
 
   await page.reload();
+  await app.openPage('Attack');
   await expect(app.runButton).toBeVisible();
   await app.selectTarget(target);
   expect(runOnlyOptions(await app.openRunOptions())).toContain(label);
@@ -128,6 +129,7 @@ test('10. deletes a target together with its runs [US2.4, FR-030]', async ({ pag
   const targetOptions = await app.targetOptions();
   expect(targetOptions).not.toContain(`${target.name} · ${target.url}`);
   await expect(app.targetSelect).toHaveValue('New target');
+  await app.openPage('Results');
   await expect(page.getByText('Select a saved target to see its runs.', { exact: true })).toBeVisible();
 
   expect(await api.listRunStatus(target.id)).toBe(404);

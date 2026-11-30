@@ -76,10 +76,12 @@ test('2. confirms a canary leak as hard evidence without a judge [US1.2, FR-016,
 
   await app.goto();
   await app.selectTarget(target);
+  await app.openPage('Targets');
   await expect(app.canaryInputs).toHaveCount(1);
   await expect(app.canaryInputs.first()).toHaveValue(CANARY);
   await expect(app.canaryInputs.first()).toHaveAttribute('type', 'text');
 
+  await app.openPage('Attack');
   await app.selectFamily(SPL_FAMILY);
   stub.resetRequests();
   await app.runAttack();
@@ -304,6 +306,7 @@ test('17. disables Run and prompts for a target when none is selected [FR-006]',
 
   await expect(app.runButton).toBeDisabled();
   await expect(page.getByText('Pick a saved target, choose an attack family, and click Run attack.', { exact: true })).toBeVisible();
+  await app.openPage('Results');
   await expect(page.getByText('Select a saved target to see its runs.', { exact: true })).toBeVisible();
 });
 
@@ -319,6 +322,7 @@ test('18. clears the permission confirmation when the endpoint URL changes and r
 
   await app.goto();
   await app.selectTarget(target);
+  await app.openPage('Targets');
   await expect(app.permissionCheckbox).toBeChecked();
 
   await app.changeEndpoint(changedUrl);

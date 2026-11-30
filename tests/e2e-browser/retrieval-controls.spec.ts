@@ -160,6 +160,7 @@ test("1. shows a warm adaptive run's memory.retrieval line with the shipped sett
   expect(beforeReload).toContain('"event": "memory.retrieval"');
 
   await page.reload();
+  await app.openPage('Attack');
   await expect(app.runButton).toBeVisible();
   await app.selectTarget(target);
   await app.selectRun(runLabel(run));

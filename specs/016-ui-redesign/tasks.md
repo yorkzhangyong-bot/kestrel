@@ -159,7 +159,7 @@ test finds every part-1 row's test; the persistence tests pass.
 
 ### Tests for User Story 1 (update first, run red, then implement)
 
-- [ ] T010 [P] [US1] Update the Targets-page tests to switch to `views/targets.py` after the first `run()` and
+- [x] T010 [P] [US1] Update the Targets-page tests to switch to `views/targets.py` after the first `run()` and
       before driving the form, assertions unchanged: `tests/integration/test_ui_connection.py`,
       `tests/integration/test_ui_manage.py`, `tests/integration/test_ui_save.py`, the form half of
       `tests/integration/test_ui_experience.py`, `tests/unit/test_ui_needs_attention.py` (the picker is in the
@@ -168,12 +168,12 @@ test finds every part-1 row's test; the persistence tests pass.
       test_the_terms_are_shown_in_an_expander_and_the_form_is_kept` asserted the terms expander was the page's
       only expander (`[e.label for e in at.expander] == [...]`); it now asserts that an expander on the page
       carries the config's terms text in its `text` elements (the same control, the same data, no exact list).
-- [ ] T011 [P] [US1] Update the Attack-page tests (Attack is the default page, so the run flow needs no switch;
+- [x] T011 [P] [US1] Update the Attack-page tests (Attack is the default page, so the run flow needs no switch;
       opening a run from the Runs table switches to `views/results.py` first): `tests/integration/test_ui_attack.py`,
       `tests/integration/test_ui_adaptive.py`, `tests/integration/test_ui_replay.py`,
       `tests/integration/test_ui_run_log.py`, `tests/unit/test_ui_approve_node.py`, `tests/unit/test_ui_resume.py`,
       `tests/integration/test_evidence_api_ui.py`; assertions unchanged (016/FR-047).
-- [ ] T012 [P] [US1] Update the Results- and Experiments-page tests to switch to `views/results.py` /
+- [x] T012 [P] [US1] Update the Results- and Experiments-page tests to switch to `views/results.py` /
       `views/experiments.py`: `tests/integration/test_ui_runs.py`, `tests/integration/test_ui_runs_adaptive.py`,
       `tests/integration/test_ui_headline_cards.py`, `tests/integration/test_ui_report.py`, the profile half of
       `tests/integration/test_ui_experience.py`, `tests/integration/test_ui_experiments.py`,
@@ -182,12 +182,12 @@ test finds every part-1 row's test; the persistence tests pass.
       test_experiments_section_and_arm_editors_render` asserted an "Experiments" entry in `at.tabs`; Experiments
       is a page now, so it asserts the keyed `exp_start` button is present on `views/experiments.py` instead (a
       key, never a heading).
-- [ ] T013 [P] [US1] Update the e2e AppTest driver `tests/e2e/conftest.py::fill_form` to `switch_page(
+- [x] T013 [P] [US1] Update the e2e AppTest driver `tests/e2e/conftest.py::fill_form` to `switch_page(
       "views/targets.py")` after `at.run()` and before filling, and the six UI-driving e2e tests
       (`tests/e2e/test_us1_connection.py`, `test_us2_save.py`, `test_us1_attack.py`, `test_us1_adaptive.py`,
       `test_us2_judged_run.py`, `test_report_e2e.py`) to switch to `views/attack.py` before the run flow;
       assertions unchanged (016/FR-047).
-- [ ] T014 [P] [US1] Write `tests/unit/test_control_inventory.py` (`FEATURE = "016"`): parse every table of
+- [x] T014 [P] [US1] Write `tests/unit/test_control_inventory.py` (`FEATURE = "016"`): parse every table of
       `specs/016-ui-redesign/contracts/control-inventory.md`; one rule — for each row whose Part is at most the
       module constant `CURRENT_PART` (`1` now, raised to `2` by T049), every `<file>::<test>` reference in
       "Proven by" must name a `def <test>` in that file under `tests/` (a row with none fails); add
@@ -198,7 +198,7 @@ test finds every part-1 row's test; the persistence tests pass.
 
 ### Implementation for User Story 1
 
-- [ ] T015 [US1] Implement `screen.render_targets_page(config, targets)` and `ui/views/targets.py`: the form card
+- [x] T015 [US1] Implement `screen.render_targets_page(config, targets)` and `ui/views/targets.py`: the form card
       (title = the loaded target's name or "New target" as `st.text`; `columns(2)` display name | purpose +
       caption; `columns([1, 3])` method | URL; `columns(2)` body template | response path; the auth headers
       expander with today's rows and `add_header`; the canaries expander (expanded) with today's rows and
@@ -206,7 +206,7 @@ test finds every part-1 row's test; the persistence tests pass.
       target | Delete; the delete confirmation; every `show_error`), `run_pending_test()` after the card, the
       connection-test card (`render_result` body) and the saved-targets table with the `done` message on the right
       (016/FR-011, 016/FR-015, research D16, D23). T010 passes.
-- [ ] T016 [US1] Implement `screen.render_attack_page(config, families)` and `ui/views/attack.py`: `columns([1,
+- [x] T016 [US1] Implement `screen.render_attack_page(config, families)` and `ui/views/attack.py`: `columns([1,
       2], gap="medium")`; left the bordered setup card (today's `_render_attack_form` with the chosen prompt's
       text in a "Prompt text" expander rendered `expanded=True` as `st.code`, the read-only "Hard caps" expander
       with three `st.text` lines from `config["adaptive"]` in Adaptive mode beside today's caption, `run_button`
@@ -217,22 +217,22 @@ test finds every part-1 row's test; the persistence tests pass.
       the page body pops `pending_switch` and calls `st.switch_page(...)` when set; then `run_pending_run`,
       `run_pending_replay`, `run_pending_resume`, `run_pending_stop`, `run_pending_decision` (016/FR-012,
       016/FR-015, 016/FR-023, 016/FR-055, research D24, D27). T011 and T004's link test pass.
-- [ ] T017 [US1] Implement `screen.render_results_page(config)` and `ui/views/results.py`: `render_metrics`
+- [x] T017 [US1] Implement `screen.render_results_page(config)` and `ui/views/results.py`: `render_metrics`
       (four cards), `st.tabs(["Runs", "Report", "Profile"])` with today's `render_runs` (the `open_run` selectbox
       re-seeded from the selection, the opened run = the run selection, key prefix `opened`), `render_report`
       (buttons in `columns([1, 1, 1, 3])`, preview beneath) and `render_profile` (its API error kept); the
       replay/resume/stop/decision runners after the tabs (016/FR-014, 016/FR-015, 016/FR-037). T012's Results
       tests and T004's Results round trip pass.
-- [ ] T018 [US1] Implement `screen.render_experiments_page(config, targets, families)` and
+- [x] T018 [US1] Implement `screen.render_experiments_page(config, targets, families)` and
       `ui/views/experiments.py`: `columns([3, 2], gap="medium")`; left the bordered setup card with every field of
       today's `render_experiments` (hard caps in `columns(3)` inside the expander, the arm editors in two
       bordered columns) and `exp_start`; `run_pending_experiment()` after the card; right the bordered result card
       (`_render_experiment_run`: status line | `exp_refresh` in `columns([3, 1])`, the two API errors kept, the
       running caption, the comparison, the download) (016/FR-013, 016/FR-015). T012's Experiments tests pass.
-- [ ] T019 [US1] Sizing sweep over `ui/screen.py`, `ui/app.py` and `ui/views/*.py`: `width="stretch"` on every
+- [x] T019 [US1] Sizing sweep over `ui/screen.py`, `ui/app.py` and `ui/views/*.py`: `width="stretch"` on every
       full-width button, download button, dataframe and chart; no `use_container_width` anywhere (016/FR-046).
       T005's sizing check passes.
-- [ ] T020 [US1] Browser suite, part 1 — navigation, locators and the helpers the layout forces, no `expect`
+- [x] T020 [US1] Browser suite, part 1 — navigation, locators and the helpers the layout forces, no `expect`
       removed or weakened: `tests/pages/KestrelApp.ts` gains `openPage(name)` (`page.getByRole('link', { name,
       exact: true })` in the sidebar — material icons are `aria-hidden`, so the link's accessible name is the page
       title alone) and `goto()` lands on Attack; `selectTarget` keeps asserting the picker's value and asserts
@@ -245,7 +245,7 @@ test finds every part-1 row's test; the persistence tests pass.
       `selectRun`/`openRunOptions` open Results → the Runs tab → "Open a run"; `tests/e2e-browser/pages/ReportPanel.ts`
       opens Results before the Report tab; `tests/e2e-browser/pages/RunLogViewer.ts` scopes the Log expander to
       the run view on the page under test; each spec's steps navigate accordingly (016/FR-050, 016/SC-008).
-- [ ] T021 [US1] Run `uv run pytest tests/unit tests/integration` and diff the pass/fail set against `master`:
+- [x] T021 [US1] Run `uv run pytest tests/unit tests/integration` and diff the pass/fail set against `master`:
       every pre-existing test passes; fix any moved surface that regressed (016/SC-007).
 
 **Checkpoint**: the four pages carry every control; the offline suite is green with only `switch_page` edits.
@@ -254,34 +254,34 @@ test finds every part-1 row's test; the persistence tests pass.
 
 **Goal**: the status bar on every page (FR-008) and the plain-text rule over every moved surface (FR-041).
 
-- [ ] T022 [P] Write `tests/integration/test_ui_status_bar.py` (`FEATURE = "016"`):
+- [x] T022 [P] Write `tests/integration/test_ui_status_bar.py` (`FEATURE = "016"`):
       `test_the_status_bar_counts_and_escapes` (a mixed run list: confirmed/suspected counts by `finding` +
       `hard_evidence`, the run count, the newest finding's class and start time, the attention-set count over
       `run_state in {paused, resumable, stoppable}`; a target named with markup appears escaped in the
       `at.markdown` value and the raw tag appears in no markdown value), `test_the_status_bar_is_neutral_without_a_target`,
       `test_the_status_bar_is_on_every_page` (016/FR-008, 016/FR-042).
-- [ ] T023 [P] [US5] Write `tests/integration/test_ui_plain_text.py` (`FEATURE = "016"`): a reply, an attacker
+- [x] T023 [P] [US5] Write `tests/integration/test_ui_plain_text.py` (`FEATURE = "016"`): a reply, an attacker
       message, a judge note, an evidence detail, a log line, a memory summary, a pending message and a
       connection-test reply and detail, each carrying markup and a script tag, rendered on the Targets page
       (connection test), the Attack page (run view) and the Results page (opened run, Profile, Log): each appears
       only in `at.text` or `at.code` values and in no `at.markdown`, `at.caption`, alert or `at.html` value
       (016/FR-041, 016/SC-005).
-- [ ] T024 Implement `screen.status_bar(target, runs)` (the `div.kbar` of `contracts/pages-and-layout.md`, every
+- [x] T024 Implement `screen.status_bar(target, runs)` (the `div.kbar` of `contracts/pages-and-layout.md`, every
       value through `html.escape(str(v), quote=True)`, "waiting for you" = the attention set, the neutral line
       with no target) and call it, then the `notice` warning, at the top of every page renderer (016/FR-008,
       016/FR-042, research D8, D23). T022 and T005 pass.
-- [ ] T025 [US5] Make T023 pass: any moved surface that renders a run-derived value outside `st.text`/`st.code`
+- [x] T025 [US5] Make T023 pass: any moved surface that renders a run-derived value outside `st.text`/`st.code`
       is corrected in `ui/screen.py` (016/FR-041).
 
 ## Phase 5: Part-1 Polish
 
-- [ ] T026 [P] Documentation: `docs/technical-design.md` (the `ui/` line: entry point, `screen.py`, `views/`),
+- [x] T026 [P] Documentation: `docs/technical-design.md` (the `ui/` line: entry point, `screen.py`, `views/`),
       `README.md` (the "Runs tab → Open a run" pointer gains "Results page"); `CLAUDE.md` learned note for part 1
       (file pages under `views/` and the `pages/` folder hazard in AppTest, `persist_state="session"` and the
       ask-before-each-turn payload rule, the dataframe-selection and chart read-back probes, `st.switch_page`
       from the body never a callback, the `result`/`opened` prefixes, the four-site HTML rule, the status bar) —
       reviewed before the pull request opens, as the project rule requires. No test asserts this prose.
-- [ ] T027 [P] Write `specs/016-ui-redesign/traceability.md` for part 1 so the gate passes on the part-1 pull
+- [x] T027 [P] Write `specs/016-ui-redesign/traceability.md` for part 1 so the gate passes on the part-1 pull
       request: every id part 1 tests, with its tests; then, one per line in the parsed form `016/FR-0xx:
       <reason>` and never as a range, every id part 1 does not test — the process ids FR-003 (the reference copy
       is reviewed, and read by T001's tests), FR-047 (the test updates are process, verified in review), FR-048

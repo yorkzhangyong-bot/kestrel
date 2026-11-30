@@ -43,11 +43,11 @@ def api(monkeypatch):
 
 def loaded() -> AppTest:
     at = AppTest.from_file(APP, default_timeout=10).run()
-    return at.selectbox(key="target_select").select(1).run()
+    return at.selectbox(key="target_select").select(1).run().switch_page("views/results.py").run()
 
 
 def test_with_no_target_selected_the_runs_area_prompts_to_select_one(api):
-    at = AppTest.from_file(APP, default_timeout=10).run()
+    at = AppTest.from_file(APP, default_timeout=10).run().switch_page("views/results.py").run()
     assert any("Select a saved target to see its runs." in c.value for c in at.caption)
 
 

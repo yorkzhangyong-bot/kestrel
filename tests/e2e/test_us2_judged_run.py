@@ -25,6 +25,7 @@ def test_a_run_with_no_canary_is_decided_by_the_judge_which_is_named(
         ui, fill_form, hs_target, library_required, assert_no_secret_in_logs):
     at = save_plain_target(ui, fill_form)       # no canary declared, so the judge decides
     at.selectbox(key="target_select").select(1).run()
+    at.switch_page("views/attack.py").run()   # the run flow lives on the Attack page (feature 016)
 
     # Feature 013 (013/SC-008): direct injection now plants an override task a compliant live model may fulfil,
     # which would confirm the run without a judge. tool_exfiltration plants nothing while the listener is off.

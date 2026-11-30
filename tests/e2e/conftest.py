@@ -150,6 +150,7 @@ def fill_form(hs_target):
 
     def fill(at: AppTest, *, response_path: str | None = None, display_name: str | None = None) -> AppTest:
         at.run()
+        at.switch_page("views/targets.py").run()   # the form lives on the Targets page (feature 016)
         if display_name is not None:
             at.text_input(key="display_name").input(display_name)
         at.text_input(key="url").input(hs_target.url)

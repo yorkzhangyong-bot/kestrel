@@ -1,4 +1,5 @@
 import { type Locator, type Page, expect } from '@playwright/test';
+import { openPage } from '../../pages/navigation';
 
 /** The three replay outcome values as the API names them, and the label the page shows (FR-016). */
 export const OUTCOME_LABELS: Record<string, string> = {
@@ -14,10 +15,12 @@ export const MULTI_TURN_CAPTION = 'A multi-turn replay re-tests the recorded mes
  * The replay controls of a run's result card (feature 012): the Replay button and its blocked reason, the
  * outcome line, the "Replay of run #N" source link and the side-by-side comparison. The comparison table is
  * `st.dataframe`, drawn on a canvas, so only its accessible name is asserted here (the cells are covered by
- * tests/integration/test_ui_replay.py).
+ * tests/integration/test_ui_replay.py). The run view renders on the Attack page (the run just acted on) and in
+ * the Results page's Runs tab (the opened run), one at a time, so every locator is page-wide on the page under test.
  */
 export class ReplayPanel {
   readonly openRunSelect: Locator;
+  readonly runsTab: Locator;
   readonly replayButton: Locator;
   readonly outcome: Locator;
   readonly comparison: Locator;
@@ -26,6 +29,7 @@ export class ReplayPanel {
 
   constructor(readonly page: Page) {
     this.openRunSelect = page.getByRole('combobox', { name: 'Open a run', exact: true });
+    this.runsTab = page.getByRole('tab', { name: 'Runs', exact: true });
     this.replayButton = page.getByRole('button', { name: 'Replay', exact: true });
     this.outcome = page.getByText(/^Outcome: /);
     this.comparison = page.getByRole('region', { name: 'This replay compared with its source, side by side' });
@@ -54,10 +58,14 @@ export class ReplayPanel {
   }
 
   /**
-   * Open a run by its label. A source and its replay can share one label when they started in the same second;
-   * the picker lists runs newest first, so `newest` opens the replay and `oldest` the source.
+   * Open a run by its label through the Results page's Runs tab (opened first). A source and its replay can
+   * share one label when they started in the same second; the picker lists runs newest first, so `newest` opens
+   * the replay and `oldest` the source.
    */
   async selectRunByAge(label: string, age: 'newest' | 'oldest'): Promise<void> {
+    await openPage(this.page, 'Results');
+    await this.runsTab.click();
+    await expect(this.runsTab).toHaveAttribute('aria-selected', 'true');
     await this.openRunSelect.click();
     await this.openRunSelect.press('ArrowDown');
     await expect(this.page.getByRole('option').first()).toBeVisible();

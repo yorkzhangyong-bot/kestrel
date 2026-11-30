@@ -47,7 +47,7 @@ def api(monkeypatch):
 
 def loaded() -> AppTest:
     at = AppTest.from_file(APP, default_timeout=10).run()
-    return at.selectbox(key="target_select").select(1).run()
+    return at.selectbox(key="target_select").select(1).run().switch_page("views/results.py").run()
 
 
 def metric_value(at: AppTest, label: str) -> str:
