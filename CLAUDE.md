@@ -140,7 +140,9 @@ same commit. Before opening any implementation PR, review this file and add anyt
   the API 422s a single-turn request with the flag true — `start_run` sends `is_adaptive and bool(tick)`. **Run
   selection**: one session key `run_selection` both pages show, set by `remember_result` (run/resume/stop/decision
   responses), the selectbox's `on_change` (`select_run`) and the source link (`open_source_run`), cleared with
-  `open_run` by `fill_form` (a persisted selectbox keeps its value across a same-options target switch otherwise);
+  `open_run` by `fill_form` **only when the target id changes** (a switch or a delete; a save of the loaded target
+  keeps them open — review round 1 finding 3; a persisted selectbox keeps its value across a same-options target
+  switch otherwise, which is why the clear covers `open_run` too);
   `reseed_open_run` writes `open_run` before the selectbox renders so the picker and the opened run never
   disagree; the Attack page shows `run_selection`, else `run_result` (a test can inject one without a selection).
   The run view's key prefixes stay `result` (Attack) and `opened` (Results). **HTML**: `unsafe_allow_html=True`
@@ -152,6 +154,9 @@ same commit. Before opening any implementation PR, review this file and add anyt
   `unsafe_allow_html=True` keyword and any `st.html(...)`/`components.html(...)` call alike. The status bar collapses
   every whitespace run in a value before escaping: a name with a blank line would end the HTML block and hand
   the rest to Markdown, where an image or link would render (checked with markdown-it-py's CommonMark parser).
+  The Targets card's auth-headers expander is collapsed by default but opens (`expanded=True`) whenever any
+  `settings.headers.*` error is set: the per-row header errors render only inside it, and a collapsed expander
+  after a failed Save would hide them (today's sidebar always showed them; review round 2 finding 4).
   **Part-2 probe facts, verified on 1.66.1 during planning (research D3, D4)**: `AppTest` exposes a dataframe
   only as `Dataframe` with `run`/`value`; a selectable table's selection lives under its key in session state
   (`{"selection": {"rows": [], "columns": [], "cells": []}}`), so a test sets
