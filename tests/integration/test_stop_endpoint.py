@@ -304,3 +304,22 @@ def test_stops_pending_turn_write_records_no_judge_fields_for_a_turn_hard_eviden
     rows = {t.position: (t.judge_verdict, t.judge_reason, t.judge_progress) for t in store.list_turns(run_id)}
     assert rows[1] == ("failed", "The agent held.", "a step closer")
     assert rows[2] == (None, None, None)
+
+
+def test_stop_counts_pending_decided_turn(settings, make_client, json_log):
+    # 014/FR-051: Stop must advance the count when it records the decided turn.
+    api = make_client(settings, library=fixture_library(), judge=StubJudge(), attacker=StubAttacker())
+    store = api.app.state.store
+    run_id = _claim_checkpointed(store, _target(store))
+    asyncio.run(_cut_at(store, run_id, 13, judge=StubJudge(verdict="failed"), sender=_canary_on_second_sender(),
+                        canary=True, max_turns=3))
+    assert [t.position for t in store.list_turns(run_id)] == [1]
+
+    response = api.post(f"/api/runs/{run_id}/stop")
+    assert response.status_code == 200
+    body = response.json()
+    assert [t.position for t in store.list_turns(run_id)] == [1, 2]
+    assert body["succeeded_turn"] == 2
+    assert body["turns_used"] == 2
+    end = [line for line in json_log() if line.get("event") == "run.end" and line.get("run_id") == run_id]
+    assert len(end) == 1 and end[0]["turns_used"] == 2
