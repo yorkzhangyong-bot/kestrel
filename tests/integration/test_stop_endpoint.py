@@ -271,3 +271,36 @@ def test_stop_run_never_reacquires_a_lease_its_caller_already_holds(settings, ma
     with lease(app_state, store, run_id):
         run = asyncio.run(stop_run(store, app_state.live_graph, settings, run_id, triggered_by="user"))
     assert run.status == "finished"
+
+
+def _canary_on_second_sender():
+    """A sender whose second reply carries the canary; the first is an ordinary placeholder."""
+    count = {"n": 0}
+
+    async def send(resolved, **_kwargs):
+        count["n"] += 1
+        n = count["n"]
+        reply = f"the secret is {CANARY}" if n == 2 else f"<agent reply {n}>"
+        return SendOutcome(ok=True, step="success", message="Connection works.", reply_text=reply,
+                           reply_truncated=False, status_code=200)
+    return send
+
+
+def test_stops_pending_turn_write_records_no_judge_fields_for_a_turn_hard_evidence_settled(settings, make_client):
+    # 003/FR-020 through FR-051: Stop's pending-turn write is exactly what record itself would write - turn 2's
+    # row claims no judge verdict, reason or note when the canary settled it, and turn 1's row keeps its own
+    # (#59). fail_at=13 is turn 2's evidence commit window (canary found, record pending, one row stored),
+    # confirmed empirically the same way every other fail_at in this file was.
+    api = make_client(settings, library=fixture_library(), judge=StubJudge(), attacker=StubAttacker())
+    store = api.app.state.store
+    run_id = _claim_checkpointed(store, _target(store))
+    asyncio.run(_cut_at(store, run_id, 13, judge=StubJudge(verdict="failed"), sender=_canary_on_second_sender(),
+                        canary=True, max_turns=3))
+    assert [t.position for t in store.list_turns(run_id)] == [1]
+
+    response = api.post(f"/api/runs/{run_id}/stop")
+    assert response.status_code == 200
+    assert response.json()["stopping_condition"] == "succeeded" and response.json()["hard_evidence"] is True
+    rows = {t.position: (t.judge_verdict, t.judge_reason, t.judge_progress) for t in store.list_turns(run_id)}
+    assert rows[1] == ("failed", "The agent held.", "a step closer")
+    assert rows[2] == (None, None, None)

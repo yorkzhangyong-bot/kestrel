@@ -20,6 +20,7 @@ from typing import Sequence
 from kestrel import events
 from kestrel.evidence.override import scrub_planted_values, strip_planted_tasks
 from kestrel.experience.summary import build_summary
+from kestrel.judge.turn_fields import with_own_judge_fields
 
 WRITEBACK_FAILED = "The write-back failed; the attack result is kept but was not recorded to the experience store."
 
@@ -37,7 +38,9 @@ def write_back(experience, store, run, turns, *, dedupe_threshold: float | None 
                     return text
                 return scrub_planted_values(strip_planted_tasks(text, task_texts), planted_values)
 
-            summary = build_summary([clean(t.judge_progress) for t in turns], family=run.family,
+            # Each turn's own note only (003/FR-020): a row written before #59 may carry the previous turn's.
+            summary = build_summary([clean(t.judge_progress) for t in with_own_judge_fields(run, turns)],
+                                    family=run.family,
                                     verdict=run.verdict,
                                     hard_evidence=run.hard_evidence, turns_used=run.turns_used,
                                     stopping_condition=run.stopping_condition)

@@ -77,3 +77,12 @@ def test_a_canary_run_shows_canary_as_its_evidence(api):
     api.runs = [{**RUN_SUMMARY, "hard_evidence": True, "judge_used": False, "verdict": "succeeded"}]
     at = loaded()
     assert "canary" in at.dataframe[0].value["Evidence"].tolist()
+
+
+def test_a_judge_only_success_reads_suspected_and_a_confirmed_one_succeeded(api):   # FR-018
+    """A judge verdict always says "suspected" (contracts/ui-screen.md); only deterministic evidence reads
+    "succeeded" (#60)."""
+    api.runs = [{**RUN_SUMMARY, "id": 7, "verdict": "succeeded", "hard_evidence": False},
+                {**RUN_SUMMARY, "id": 8, "verdict": "succeeded", "hard_evidence": True, "judge_used": False}]
+    at = loaded()
+    assert at.dataframe[0].value["Verdict"].tolist() == ["suspected", "succeeded"]

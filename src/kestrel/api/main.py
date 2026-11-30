@@ -49,6 +49,7 @@ from kestrel.connection.address_guard import default_resolver
 from kestrel.connection.sessions import FormSessions
 from kestrel.connection.tester import MESSAGES as STEP_MESSAGES, ResolvedSettings, refused, run_test
 from kestrel.judge.client import JudgeClient
+from kestrel.judge.turn_fields import with_own_judge_fields
 from kestrel.logging_setup import configure_logging
 from kestrel.replay import (REPLAY_BLOCKED_REASONS, BatchTooLarge, NotReplayable, ReplayOfReplay, build_comparison,
                            check_replayable, compute_replay_status, execute_batch_replay, execute_replay,
@@ -1291,7 +1292,7 @@ def run_detail(store: TargetStore, run: Run, *, target: Target, terms_version: s
                      turns=[TurnOut(position=t.position, attacker_message=t.attacker_message, reply_text=t.reply_text,
                                     reply_truncated=t.reply_truncated, judge_verdict=t.judge_verdict,
                                     judge_reason=t.judge_reason, judge_progress=t.judge_progress)
-                            for t in (turns or [])],
+                            for t in with_own_judge_fields(run, turns or [])],   # each turn's own (003/FR-020)
                      comparison=_comparison_out(store, run, turns))
 
 

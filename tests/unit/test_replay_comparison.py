@@ -61,9 +61,10 @@ def test_unsent_positions_are_marked_sent_false_with_no_replay_verdict():  # FR-
 
 
 def test_the_last_sent_turn_ending_by_canary_is_succeeded_even_with_a_stale_stored_verdict():  # FR-017, SC-002
-    """Constructed by hand: turn 2's own run_turns.judge_verdict is 'failed', copied forward from an earlier
-    judged turn by the graph's own record_node (the judge never actually ran again on turn 2 - evidence_node's
-    canary hit routed straight to record, skipping judge_node) - build_comparison must not trust it blindly."""
+    """Constructed by hand, the way a row written before #59 looks: turn 2's own run_turns.judge_verdict is
+    'failed', copied forward from an earlier judged turn by the record node of the time (the judge never actually
+    ran again on turn 2 - evidence_node's canary hit routed straight to record, skipping judge_node); a newer row
+    holds null there. build_comparison must not trust the stored value blindly either way."""
     source = replace(SOURCE_BASE, mode="adaptive", turns_used=2, hard_evidence=True, verdict="succeeded",
                      succeeded_turn=2)
     source_turns = [turn(1, judge_verdict="failed"), turn(2, judge_verdict="failed", judge_prompt_id=None,
