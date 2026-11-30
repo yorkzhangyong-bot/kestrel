@@ -291,7 +291,7 @@ test finds every part-1 row's test; the persistence tests pass.
       id, each justified as "implemented and tested in part 2 (tasks T029–T051)": FR-018, FR-019, FR-020, FR-021,
       FR-022, FR-024, FR-025, FR-026, FR-027, FR-028, FR-029, FR-030, FR-031, FR-032, FR-033, FR-034, FR-035,
       FR-036, FR-038, FR-039, FR-040, FR-049, FR-057, SC-003, SC-004, SC-009.
-- [ ] T028 Gate for part 1: `uvx ruff check src ui tests`; `uv run pytest tests/unit tests/integration --cov=src
+- [x] T028 Gate for part 1: `uvx ruff check src ui tests`; `uv run pytest tests/unit tests/integration --cov=src
       --cov-fail-under=85`; `uv run python scripts/check_traceability.py` with the pull request's `Spec-PR: #<n>`
       line; open the pull request; the heal workflow proves the browser suite (016/FR-051, 016/SC-007,
       016/SC-008).
