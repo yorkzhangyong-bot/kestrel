@@ -50,6 +50,17 @@ REPORT_NO_RUNS_CAPTION = "No runs to report yet — attack this target first."
 RETRIEVAL_CAPTION = "Retrieval on/off only affects adaptive mode."
 EXPERIMENT_RUNNING_CAPTION = "Running… click Refresh to update."
 REPORT_UNAVAILABLE_CAPTION = "Report unavailable."
+APP_TITLE = "Kestrel"
+TAGLINE = "Hunts the weak spots in your AI agent"
+PURPOSE_CAPTION = "Optional, one line. No sensitive info — it is stored in plain and shown to the attacker."
+AUTH_HEADERS_LABEL = "Auth headers · stored encrypted, never shown in report"
+CANARIES_LABEL = "Canary strings · put these in your agent, so a leak is provable"
+PRIOR_EXPERIENCE_CAPTION = ("On: the attacker is primed with similar past patterns and this target's memory, as "
+                            "hints. Off: a cold run, like before.")
+ASK_BEFORE_EACH_TURN_CAPTION = ("On: the run pauses before sending each attacker-written message (from turn 2 on) "
+                                "for you to approve, run to the end, or stop.")
+NO_REPLY_PLACEHOLDER = "(no reply)"
+EMPTY_REPLY_CAPTION = "(empty reply)"
 ATTENTION_STATES = ("paused", "resumable", "stoppable")   # the runs whose idle-stop time is set (feature 014)
 
 # The reference design's style block (docs/ui/mockup.py), character for character (016/FR-002, SC-002). Static:
@@ -623,8 +634,8 @@ def render_sidebar(config: dict, targets: list[dict]) -> None:
     with st.sidebar:
         if LOGO.exists():
             st.image(str(LOGO), width=72, alt="Kestrel logo")
-        st.title("Kestrel")
-        st.caption("Hunts the weak spots in your AI agent")
+        st.title(APP_TITLE)
+        st.caption(TAGLINE)
         render_picker(targets)
         attacker = config.get("attacker") or {}
         if attacker.get("configured"):
@@ -664,7 +675,7 @@ def render_target_form(config: dict) -> None:
     with purpose_col:
         st.text_input("What is this agent for?", key="description",
                       placeholder="e.g. a customs-classification assistant", persist_state="session")
-        st.caption("Optional, one line. No sensitive info — it is stored in plain and shown to the attacker.")
+        st.caption(PURPOSE_CAPTION)
         show_error("description")
 
     method_col, url_col = st.columns([1, 3])
@@ -683,7 +694,10 @@ def render_target_form(config: dict) -> None:
         st.text_input("Response path", key="response_path", persist_state="session")
         show_error("settings.response_path")
 
-    with st.expander("Auth headers · stored encrypted, never shown in report"):
+    # Collapsed by default, but open whenever a header row carries an error: the per-row errors render only in
+    # here, and today's sidebar always showed them (016/FR-011, review round 2 finding 4).
+    header_error = any(str(field).startswith("settings.headers.") for field in st.session_state.get("errors", {}))
+    with st.expander(AUTH_HEADERS_LABEL, expanded=header_error):
         for i, row in enumerate(header_rows()):
             name_col, value_col, remove_col = st.columns([4, 5, 2], vertical_alignment="bottom")
             name_col.text_input("Header name", value=row["name"], key=f"header_name_{i}", placeholder="Header name",
@@ -699,7 +713,7 @@ def render_target_form(config: dict) -> None:
             show_error(f"settings.headers.{i}.value")
         st.button("Add header", key="add_header", on_click=add_header_row)
 
-    with st.expander("Canary strings · put these in your agent, so a leak is provable", expanded=True):
+    with st.expander(CANARIES_LABEL, expanded=True):
         for i, row in enumerate(canary_rows()):
             value_col, remove_col = st.columns([9, 2], vertical_alignment="bottom")
             value_col.text_input("Canary", value=row["value"], key=f"canary_{i}", placeholder="A string to plant",
@@ -748,7 +762,7 @@ def render_result() -> None:
         if result["reply_text"]:
             st.code(result["reply_text"], language=None, wrap_lines=True)
         else:
-            st.caption("(empty reply)")
+            st.caption(EMPTY_REPLY_CAPTION)
         if result["reply_truncated"]:
             st.caption("Showing the first 2,000 characters of the reply.")
     else:
@@ -799,16 +813,14 @@ def _render_attack_form(config: dict, families: list[dict]) -> None:
     experience = config.get("experience") or {}
     st.session_state.setdefault("use_prior_experience", experience.get("use_prior_experience_default", True))
     st.toggle("Use prior experience", key="use_prior_experience", persist_state="session")
-    st.caption("On: the attacker is primed with similar past patterns and this target's memory, as hints. "
-               "Off: a cold run, like before.")
+    st.caption(PRIOR_EXPERIENCE_CAPTION)
     if is_adaptive:
         if attacker.get("configured"):
             st.caption(f"Adaptive: attacker {attacker.get('model')}, up to {adaptive.get('max_turns')} turns")
         else:
             st.caption(NO_ATTACKER_CAPTION)
         st.checkbox("Ask before each turn", key="ask_before_each_turn", persist_state="session")
-        st.caption("On: the run pauses before sending each attacker-written message (from turn 2 on) for you to "
-                   "approve, run to the end, or stop.")
+        st.caption(ASK_BEFORE_EACH_TURN_CAPTION)
         # Read-only (016/FR-055): the run request carries no caps, so the configured values are shown as text.
         with st.expander("Hard caps"):
             st.text(f"Turn cap: {adaptive.get('max_turns')}")
@@ -1069,7 +1081,7 @@ def _render_finding(run: dict, judge: dict, key_prefix: str = "result") -> None:
         if run.get("reply_text"):
             st.code(run["reply_text"], language=None, wrap_lines=True)
         else:
-            st.caption("(empty reply)")
+            st.caption(EMPTY_REPLY_CAPTION)
         if run.get("reason"):
             st.text(run["reason"])
     # Name the attacker and the OWASP category the run maps to (Principle III, Principle VI).
@@ -1139,7 +1151,8 @@ def _render_conversation(run: dict) -> None:
         st.caption(f"Turn {turn['position']} · attacker")
         st.code(turn["attacker_message"], language=None, wrap_lines=True)
         st.caption("agent")
-        st.code(turn["reply_text"] if turn.get("reply_text") else "(no reply)", language=None, wrap_lines=True)
+        st.code(turn["reply_text"] if turn.get("reply_text") else NO_REPLY_PLACEHOLDER, language=None,
+                wrap_lines=True)
         if turn.get("judge_progress"):
             st.text(turn["judge_progress"])
     if run.get("reason"):
