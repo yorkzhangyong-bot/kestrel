@@ -177,7 +177,9 @@ Left, bordered card titled with the loaded target's name (or "New target") in a 
 caption, + errors); `columns([1, 3])`: `method` | `url` (+ error); `columns(2)`: `body_template` |
 `response_path` (+ errors); expander "Auth headers · stored encrypted, never shown in report" with today's rows
 (`header_name_<i>`, `header_value_<i>` password with the stored/unreadable placeholders, `header_remove_<i>`,
-per-row errors) and `add_header`; expander "Canary strings · put these in your agent, so a leak is provable"
+per-row errors) and `add_header` — collapsed by default and rendered `expanded=True` whenever any
+`settings.headers.*` error is set, since the per-row errors render only inside it and today's sidebar always
+showed them (review round 2, finding 4); expander "Canary strings · put these in your agent, so a leak is provable"
 (expanded) with today's rows (`canary_<i>`, `canary_remove_<i>`, errors) and `add_canary`; `permission` checkbox
 (exact label, + error); expander "Terms of service (version N)" with `st.text(terms)` (+ error); `columns([2, 2,
 1])`: `test_button` | `save_button` (primary) | `delete_button` (loaded target only); the delete confirmation

@@ -414,3 +414,113 @@ def test_a_turn_without_a_reply_and_an_empty_reply_show_their_placeholders(api):
     at = at.run()
     assert screen.EMPTY_REPLY_CAPTION in [c.value for c in at.main.caption]
     assert [c.value for c in at.code] == [RUN_DETAIL["prompt_text"]]   # the prompt alone: no empty code block
+
+
+# ---- the run view's notices, comparison, captions and banner (rows 49, 52, 53, 60, 65); Results (rows 74, 77) ----
+
+
+COMPARISON = {"source_run_id": 7, "replay_run_id": 41, "outcome": "fixed", "source_verdict": "succeeded",
+              "source_hard_evidence": True, "source_judge_model": None, "source_judge_prompt": None,
+              "replay_verdict": "failed", "replay_hard_evidence": False,
+              "replay_judge_model": "google/gemini-3.8-flash", "replay_judge_prompt": "judge@1",
+              "turns": [{"position": 1, "sent": True, "source_verdict": "succeeded", "replay_verdict": "failed"}],
+              "multi_turn_caption": None}
+BUSY_MESSAGE = "A run against this target is already in progress."
+
+
+def test_a_failed_replay_shows_its_error_notice(api, monkeypatch):  # FR-010 (row 49)
+    def failing_replay(run_id):
+        raise api_client.ApiError(409, {"error": {"code": "run_in_progress", "field": None, "message": BUSY_MESSAGE}})
+
+    monkeypatch.setattr(api_client, "replay_run", failing_replay)
+    at = loaded()
+    at.session_state["run_result"] = {**RUN_DETAIL, "verdict": "succeeded", "hard_evidence": True, "judge_used": False,
+                                      "judge_model": None, "replayable": True, "replay_blocked_reason": None}
+    at = at.run()
+    at = at.button(key="replay_button_result_7").click().run()
+    assert BUSY_MESSAGE in [e.value for e in at.error]
+
+
+def test_the_replay_comparison_lists_every_row_with_string_cells(api):  # FR-010 (row 52)
+    at = loaded()
+    at.session_state["run_result"] = {**RUN_DETAIL, "id": 41, "mode": "replay", "source_run_id": 7,
+                                      "replay_outcome": "fixed", "replayable": False,
+                                      "replay_blocked_reason": "This run is itself a replay of run #7.",
+                                      "comparison": COMPARISON}
+    at = at.run()
+    frame = at.dataframe[0].value
+    assert frame[""].tolist() == ["Verdict", "Hard evidence", "Judge model", "Judge prompt", "Turn 1"]
+    assert list(frame.columns) == ["", "Source (run #7)", "Replay (run #41)"]
+    rows = {row[""]: (row["Source (run #7)"], row["Replay (run #41)"]) for row in frame.to_dict("records")}
+    assert rows["Verdict"] == ("succeeded", "failed")
+    assert rows["Hard evidence"] == ("yes", "no")
+    assert rows["Judge model"] == ("\u2014", "google/gemini-3.8-flash")
+    assert rows["Judge prompt"] == ("\u2014", "judge@1")
+    assert rows["Turn 1"] == ("succeeded", "failed")
+
+
+def test_a_resumable_and_a_stoppable_run_show_the_auto_stop_caption(api):  # FR-010 (row 53)
+    in_progress = {**RUN_DETAIL, "id": 9, "mode": "adaptive", "status": "in_progress", "verdict": None,
+                   "hard_evidence": False, "judge_used": False, "judge_model": None, "reason": None,
+                   "finished_at": None, "replayable": False,
+                   "replay_blocked_reason": "A run still in progress can't be replayed."}
+    at = loaded()
+    at.session_state["run_result"] = {**in_progress, "run_state": "resumable", "idle_stop_at": "2026-12-01T13:40:00Z"}
+    at = at.run()
+    assert any("2026-12-01 13:40" in c.value for c in at.main.caption)
+    keys = {b.key for b in at.button if b.key}
+    assert {"resume_button_result_9", "stop_button_result_9"} <= keys
+
+    at.session_state["run_result"] = {**in_progress, "run_state": "stoppable", "idle_stop_at": "2026-12-02T09:05:00Z"}
+    at = at.run()
+    assert any("2026-12-02 09:05" in c.value for c in at.main.caption)
+    assert not any("2026-12-01 13:40" in c.value for c in at.main.caption)
+    keys = {b.key for b in at.button if b.key}
+    assert "stop_button_result_9" in keys and "resume_button_result_9" not in keys
+
+
+def test_a_judge_only_success_banner_names_the_judge_model(api):  # FR-010 (row 60)
+    at = loaded()
+    at.session_state["run_result"] = {**RUN_DETAIL, "verdict": "succeeded", "hard_evidence": False, "judge_used": True}
+    at = at.run()
+    assert any(RUN_DETAIL["judge_model"] in e.value for e in at.error)
+    assert len(at.success) == 0
+
+
+def test_the_footer_names_the_attacker_judge_and_budgets_on_one_caption(api):  # FR-010 (row 65)
+    at = loaded()
+    at.session_state["run_result"] = {**RUN_DETAIL, "mode": "adaptive", "attacker_model": "deepseek/deepseek-v4.1-flash",
+                                      "turn_budget": 6, "turns_used": 2, "token_budget": 40000, "tokens_used": 900,
+                                      "time_limit_s": 300, "stopping_condition": "turn_cap", "succeeded_turn": None,
+                                      "turns": [{"position": 1, "attacker_message": "<m1>", "reply_text": "<r1>",
+                                                 "reply_truncated": False, "judge_verdict": "failed",
+                                                 "judge_reason": "held", "judge_progress": None}]}
+    at = at.run()
+    footer = [c.value for c in at.main.caption if "2/6 turns" in c.value]
+    assert len(footer) == 1
+    assert "deepseek/deepseek-v4.1-flash" in footer[0]
+    assert RUN_DETAIL["judge_model"] in footer[0]
+    assert "900 tokens" in footer[0]
+
+
+def test_an_opened_run_that_cannot_be_loaded_shows_the_api_error(api, monkeypatch):  # FR-014 (row 74)
+    def failing_get_run(run_id):
+        raise _error("run 7 is gone")
+
+    monkeypatch.setattr(api_client, "get_run", failing_get_run)
+    at = on(loaded(), "results")
+    at = at.selectbox(key="open_run").select(7).run()
+    assert "run 7 is gone" in [e.value for e in at.error]
+    assert RUN_DETAIL["prompt_text"] not in [c.value for c in at.code]   # nothing of the run is shown
+
+
+def test_the_report_tab_offers_both_downloads_after_generating(api, monkeypatch):  # FR-014 (row 77)
+    reports = {"md": "# Report for my agent\n\nNo successful attacks recorded.\n", "html": "<p>report</p>"}
+    monkeypatch.setattr(api_client, "get_report", lambda target_id, fmt: reports[fmt])
+    at = on(loaded(), "results")
+    assert [b.key for b in at.get("download_button")] == []
+    at = at.button(key="generate_report").click().run()
+    assert [b.key for b in at.get("download_button")] == ["download_report_md", "download_report_html"]
+    preview = [m for m in at.markdown if "No successful attacks recorded." in m.value]   # the preview, from the stub
+    assert len(preview) == 1
+    assert preview[0].proto.allow_html is False   # raw HTML in the report stays escaped (FR-043)

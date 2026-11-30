@@ -55,18 +55,20 @@ def metric_value(at: AppTest, label: str) -> str:
 
 
 def test_confirmed_suspected_and_runs_split_correctly_with_a_replay_in_the_mix(api):
-    """One boolean cannot produce two cards: the fixture carries a confirmed finding, a suspected finding, and a
-    succeeded replay (excluded from both, still counted in Runs) all at once, proving the split itself."""
+    """One boolean cannot produce two cards: the fixture carries two confirmed findings, one suspected finding,
+    and a succeeded replay (excluded from both, still counted in Runs) all at once, proving the split itself —
+    asymmetric, so cards that swapped the two counts could not pass (016, review round 3)."""
     api.runs = [
         run(id=1, hard_evidence=True, finding=True),                                    # confirmed
         run(id=2, hard_evidence=False, judge_used=True, judge_model="j/m", finding=True),  # suspected
         run(id=3, mode="replay", source_run_id=1, replay_outcome="still_vulnerable",
            verdict="succeeded", hard_evidence=False, finding=False),                    # a replay: neither card
+        run(id=4, hard_evidence=True, finding=True),                                    # confirmed
     ]
     at = loaded()
 
-    assert metric_value(at, "Runs") == "3"
-    assert metric_value(at, "Confirmed") == "1"
+    assert metric_value(at, "Runs") == "4"
+    assert metric_value(at, "Confirmed") == "2"
     assert metric_value(at, "Suspected") == "1"
 
 

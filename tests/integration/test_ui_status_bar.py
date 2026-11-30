@@ -43,10 +43,13 @@ def run(**over):
     return {**base, **over}
 
 
-# Newest first, as the API lists them: the newest finding is the confirmed one at 14:00 under LLM07.
+# Newest first, as the API lists them: the newest finding is the confirmed one at 14:00 under LLM07. Two
+# confirmed findings against one suspected, so a bar that swapped the two counts could not pass (Principle II).
 RUNS = [
     run(id=6, verdict="succeeded", hard_evidence=True, judge_used=False, judge_model=None, finding=True,
         evidence_labels=["canary"], evidence_kinds=["canary_in_reply"], started_at="2026-11-30T14:00:00Z"),
+    run(id=7, verdict="succeeded", hard_evidence=True, judge_used=False, judge_model=None, finding=True,
+        evidence_labels=["canary"], evidence_kinds=["canary_in_reply"], started_at="2026-11-30T13:55:00Z"),
     run(id=5, verdict=None, run_state="paused", idle_stop_at="2026-12-01T13:50:00Z", mode="adaptive",
         started_at="2026-11-30T13:50:00Z", finished_at=None),
     run(id=4, verdict=None, run_state="resumable", idle_stop_at="2026-12-01T13:40:00Z", mode="adaptive",
@@ -87,9 +90,10 @@ def test_the_status_bar_counts_and_escapes(api):  # FR-008, FR-042
 
     assert html.escape(MARKUP_NAME, quote=True) in bar
     assert not any("<b>Evil</b>" in m.value or "<img" in m.value for m in at.markdown)
-    assert "■ 1 confirmed" in bar       # finding + hard evidence (the replay never counts)
+    assert "■ 2 confirmed" in bar       # finding + hard evidence (the replay never counts)
     assert "■ 1 suspected" in bar       # finding without hard evidence
-    assert "6 runs" in bar              # every run the list returns
+    assert "■ 1 confirmed" not in bar and "■ 2 suspected" not in bar   # never the two counts swapped
+    assert "7 runs" in bar              # every run the list returns
     assert "last hit LLM07, 2026-11-30 14:00" in bar   # the newest finding's class code and start time
     assert "2 runs waiting for you" in bar              # the attention set: paused + resumable
 
@@ -123,7 +127,7 @@ def test_the_status_bar_is_on_every_page(api):  # FR-008
     for page in PAGES:
         at = at.switch_page(f"views/{page}.py").run()
         bar = status_bar(at)
-        assert html.escape(MARKUP_NAME, quote=True) in bar and "6 runs" in bar, page
+        assert html.escape(MARKUP_NAME, quote=True) in bar and "7 runs" in bar, page
         # The bar is the first thing in the main area after the static CSS block.
         nodes = [at.main.children[index] for index in sorted(at.main.children)]
         assert nodes[0].type == "markdown" and nodes[1].type == "markdown" and 'class="kbar"' in nodes[1].value, page

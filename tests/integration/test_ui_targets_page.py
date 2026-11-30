@@ -62,10 +62,19 @@ def on_targets() -> AppTest:
     return AppTest.from_file(APP, default_timeout=10).run().switch_page("views/targets.py").run()
 
 
+def _columns(at: AppTest) -> list:
+    rows = [at.main.children[index] for index in sorted(at.main.children) if at.main.children[index].type == "flex_container"]
+    return [child for child in rows[0].children.values() if child.type == "column"]
+
+
 def form_card(at: AppTest):
     """The left column of the page's one two-column row: the form card (the connection-test card is the right one)."""
-    rows = [at.main.children[index] for index in sorted(at.main.children) if at.main.children[index].type == "flex_container"]
-    return [child for child in rows[0].children.values() if child.type == "column"][0]
+    return _columns(at)[0]
+
+
+def connection_card(at: AppTest):
+    """The right column: the connection-test card and the saved targets."""
+    return _columns(at)[1]
 
 
 def test_the_connection_card_prompts_until_a_test_runs(api):  # FR-011 (inventory row 30)
@@ -128,7 +137,9 @@ def test_field_errors_show_beside_their_rows_and_open_the_auth_headers_expander(
     errors = [{"field": "description", "message": "Keep the purpose to one line."},
               {"field": "canaries.0", "message": "A canary string must be at least 8 characters."},
               {"field": "settings.headers.0.name", "message": "Header names must be ASCII."},
-              {"field": "settings.headers.0.value", "message": "Auth header values must be at least 4 characters."}]
+              {"field": "settings.headers.0.value", "message": "Auth header values must be at least 4 characters."},
+              {"field": "settings.body_template", "message": "The body template must contain {{prompt}}."},
+              {"field": "settings.response_path", "message": "The response path must start with $."}]
 
     def failing_update(target_id, payload):
         raise api_client.ApiError(422, {"errors": errors})
@@ -138,8 +149,9 @@ def test_field_errors_show_beside_their_rows_and_open_the_auth_headers_expander(
     at = at.button(key="save_button").click().run()
 
     # Every error renders beside its field inside the form card, in the form's own order: the purpose field,
-    # then the auth-headers expander's rows, then the canaries expander's row.
-    in_form_order = [errors[0]["message"], errors[2]["message"], errors[3]["message"], errors[1]["message"]]
+    # the body template and the response path, then the auth-headers expander's rows, then the canaries row.
+    in_form_order = [errors[0]["message"], errors[4]["message"], errors[5]["message"], errors[2]["message"],
+                     errors[3]["message"], errors[1]["message"]]
     assert [e.value for e in form_card(at).error] == in_form_order
     headers = {e.label: e for e in at.main.expander}[screen.AUTH_HEADERS_LABEL]
     assert headers.proto.expanded is True
@@ -152,3 +164,60 @@ def test_field_errors_show_beside_their_rows_and_open_the_auth_headers_expander(
     assert headers.proto.expanded is True
     assert [e.value for e in headers.error] == [errors[2]["message"], errors[3]["message"]]
     assert [e.value for e in form_card(at).error] == in_form_order
+
+    # Only a header-row error opens it: errors on other fields, settings fields included, leave it collapsed.
+    others = [{"field": "description", "message": "Keep the purpose to one line."},
+              {"field": "settings.url", "message": "Enter the endpoint URL."}]
+    monkeypatch.setattr(api_client, "update_target",
+                        lambda target_id, payload: (_ for _ in ()).throw(api_client.ApiError(422, {"errors": others})))
+    at = at.button(key="save_button").click().run()
+    headers = {e.label: e for e in at.main.expander}[screen.AUTH_HEADERS_LABEL]
+    assert headers.proto.expanded is False
+    assert [e.value for e in headers.error] == []
+    assert [e.value for e in form_card(at).error] == [error["message"] for error in others]
+
+
+def test_the_method_picker_offers_post_and_get(api):  # FR-011 (row 13)
+    at = on_targets()
+    assert at.selectbox(key="method").options == screen.METHODS == ["POST", "GET"]
+    assert at.selectbox(key="method").value == CONFIG["defaults"]["method"]
+
+
+def test_the_test_button_is_disabled_while_a_test_is_pending(api, monkeypatch):  # FR-011, FR-015 (row 23)
+    at = on_targets()
+    assert at.button(key="test_button").disabled is False
+    # The real runner would send the test and rerun before the tree is read; a no-op keeps the pass observable.
+    monkeypatch.setattr(screen, "run_pending_test", lambda: None)
+    at.session_state["pending_test"] = {"form_id": "f", "target_id": None, "display_name": "", "settings": {}}
+    at = at.run()
+    assert at.button(key="test_button").disabled is True
+
+
+def _delete_keys(at: AppTest) -> list[str]:
+    return [b.key for b in at.button if b.key in ("delete_button", "delete_confirm", "delete_cancel")]
+
+
+def test_delete_asks_with_a_warning_and_two_buttons(api):  # FR-011 (row 27)
+    at = on_targets().selectbox(key="target_select").select(1).run()
+    assert len(form_card(at).warning) == 0 and _delete_keys(at) == ["delete_button"]
+
+    at = at.button(key="delete_button").click().run()
+    assert len(form_card(at).warning) == 1
+    assert _delete_keys(at) == ["delete_confirm", "delete_cancel"]
+
+    at = at.button(key="delete_cancel").click().run()
+    assert len(form_card(at).warning) == 0 and _delete_keys(at) == ["delete_button"]
+
+
+def test_the_connection_card_shows_the_errors_that_belong_to_no_field(api, monkeypatch):  # FR-011 (row 29)
+    message = "The connection test could not be scored."
+
+    def failing_test(payload):
+        raise api_client.ApiError(422, {"errors": [{"field": "test", "message": message}]})
+
+    monkeypatch.setattr(api_client, "test_connection", failing_test)
+    at = on_targets()
+    at.text_input(key="url").input("http://127.0.0.1:8001/chat")
+    at = at.run().button(key="test_button").click().run()
+    assert [e.value for e in connection_card(at).error] == [message]
+    assert [e.value for e in form_card(at).error] == []
