@@ -136,6 +136,8 @@ def test_the_arm_chart_and_past_experiments_follow_the_api(api):  # FR-057
     assert encoding["color"]["scale"] == {"domain": ["confirmed", "suspected"],
                                           "range": [screen.LABELS["confirmed"][0], screen.LABELS["suspected"][0]]}
     assert encoding["x"]["field"] == "arm"
+    assert encoding["y"]["stack"] is False                      # the arms side by side, never stacked (the reference)
+    assert (encoding["x"].get("title"), encoding["y"].get("title")) == ("", "")   # no axis title (round 3, finding 1)
     assert [m.label for m in at.metric] == ["Confirmed success", "Suspected success", "Mean tokens", "Cost"] * 2
     assert [b.key for b in at.get("download_button")] == ["exp_download"]
 

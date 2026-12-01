@@ -266,16 +266,18 @@ def verdict_chart(runs: list[dict], *, height: int, horizontal: bool = False) ->
     `color=` in that order, and `sort=False` keeps the label axis in the contract's label order. A long frame with a
     colour column sets only the scale's range, which Vega-Lite pairs with its alphabetical default domain — every
     bar in another label's colour (review round 1, finding 1). The labels are an explicit `label` column passed as
-    `x=` (with `y=` the label columns and an empty axis title, as the index gave): a chart that takes its x from
-    the index makes Streamlit reset that index in place, a pandas deprecation that logged once per render (round 2,
-    finding 5). Tests read the scale, the diagonal and the empty cells off it back."""
+    `x=` with `y=` the label columns: a chart that takes its x from the index makes Streamlit reset that index in
+    place, a pandas deprecation that logged once per render (round 2, finding 5). Both axes stay untitled through
+    `x_label=""` and `y_label=""`, as the index gave: an explicit `y=` otherwise titles the count axis with the one
+    series' name, or with the melted column's internal name on the horizontal Profile chart (round 3, finding 1).
+    Tests read the scale, the diagonal, the empty cells off it and the axis titles back."""
     counts = verdict_counts(runs)
     labels = [label for label, _ in counts]
     wide = pd.DataFrame({"label": labels,
                          **{label: [count if row == label else None for row in labels] for label, count in counts}})
     st.bar_chart(wide, x="label", y=labels, x_label="",
                  color=[LABELS[label][0] for label in labels], sort=False, stack=True, height=height,
-                 horizontal=horizontal, width="stretch")
+                 horizontal=horizontal, y_label="", width="stretch")
 
 
 def _stamp(value: str) -> str:

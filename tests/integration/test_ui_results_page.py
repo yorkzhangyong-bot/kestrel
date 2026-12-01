@@ -158,6 +158,12 @@ def bars(at: AppTest, index: int) -> list[tuple[str, int, str]]:
     return [(label, counts[label], colour) for label, colour in zip(domain, colours)]
 
 
+def axis_titles(at: AppTest, index: int) -> tuple[str, str]:
+    """The (x, y) axis titles of a chart, read from the spec AppTest captures (what Vega-Lite draws)."""
+    encoding = json.loads(at.get("vega_lite_chart")[index].proto.spec)["encoding"]
+    return encoding["x"].get("title"), encoding["y"].get("title")
+
+
 # ---- the cards, the heat map and the chart (FR-034, FR-035, FR-036, FR-038, SC-009) ----
 
 
@@ -194,6 +200,18 @@ def test_the_cards_heat_map_and_chart_follow_the_run_list(api, monkeypatch):  # 
     grid = heat_map_markdown(loaded())
     assert html.escape("Misinformation <b>x</b><img src=x>") in grid
     assert "<b>x</b>" not in grid and "<img" not in grid
+
+
+def test_the_runs_by_verdict_charts_leave_both_axes_untitled(api):  # FR-036, FR-040
+    """Neither axis of a runs-by-verdict chart carries a title — the Results chart (vertical) and the Profile chart
+    (horizontal), with several labels and with one: an explicit `y=` lets Streamlit title the count axis with the
+    one series' name, or with its internal melted column name on a horizontal chart, unless `y_label=""` is passed
+    beside `x_label=""` (review round 3, finding 1)."""
+    at = loaded()                                               # MIXED: several labels
+    assert axis_titles(at, 0) == ("", "") and axis_titles(at, 2) == ("", "")
+    api.runs = [run(1, "LLM07")]                                # one label: a single series
+    at = loaded()
+    assert axis_titles(at, 0) == ("", "") and axis_titles(at, 2) == ("", "")
 
 
 def test_the_cards_and_tiles_without_a_target_and_without_runs(api):  # FR-034, FR-035
