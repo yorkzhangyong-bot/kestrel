@@ -63,7 +63,7 @@ escaped values only:
 | `■ N confirmed` (class `kred`) | findings with hard evidence |
 | `■ N suspected` (class `kamb`) | findings without hard evidence |
 | `N runs` | every run the list returns |
-| `last hit <class>, <when>` | the newest finding's class and start time (omitted with no finding) |
+| `last hit <class code>, <when>` | the newest finding's class code (the part of its `owasp_category` before the colon) and start time (`started_at[:16]` with `T` → space, as the cards show it; omitted with no finding) |
 | `N run(s) waiting for you` (class `kamb`) | the attention set: paused + resumable + stoppable runs (omitted when 0) |
 
 Beneath it: the `notice` warning when set (the shared loaders' failures), then the page's own content.
@@ -128,8 +128,9 @@ Parts 1–3 and 8–9 render even for a run with no verdict yet (today's "ahead 
 ## Results page
 
 1. Five metrics (`columns(5)`): Runs, Confirmed, Suspected, Classes tested (`<tested> / 10`), Last run; dashes
-   with no target.
-2. `columns([3, 2], gap="medium")`: left — heading "OWASP LLM Top 10 coverage" and `screen.heat_map(...)` (an
+   with no target. (Part 1 renders today's four — Runs, Confirmed, Suspected, Last run — in `columns(4)`; part 2
+   adds Classes tested.)
+2. (Part 2.) `columns([3, 2], gap="medium")`: left — heading "OWASP LLM Top 10 coverage" and `screen.heat_map(...)` (an
    HTML `div.kgrid` of ten `div.ktile`, each `<b>code</b>name<br><span>state</span>` with the tile's colours);
    right — heading "Runs by verdict" and the `st.bar_chart` of counts per label over the non-replay runs
    (`width="stretch"`).
@@ -176,7 +177,9 @@ Left, bordered card titled with the loaded target's name (or "New target") in a 
 caption, + errors); `columns([1, 3])`: `method` | `url` (+ error); `columns(2)`: `body_template` |
 `response_path` (+ errors); expander "Auth headers · stored encrypted, never shown in report" with today's rows
 (`header_name_<i>`, `header_value_<i>` password with the stored/unreadable placeholders, `header_remove_<i>`,
-per-row errors) and `add_header`; expander "Canary strings · put these in your agent, so a leak is provable"
+per-row errors) and `add_header` — collapsed by default and rendered `expanded=True` whenever any
+`settings.headers.*` error is set, since the per-row errors render only inside it and today's sidebar always
+showed them (review round 2, finding 4); expander "Canary strings · put these in your agent, so a leak is provable"
 (expanded) with today's rows (`canary_<i>`, `canary_remove_<i>`, errors) and `add_canary`; `permission` checkbox
 (exact label, + error); expander "Terms of service (version N)" with `st.text(terms)` (+ error); `columns([2, 2,
 1])`: `test_button` | `save_button` (primary) | `delete_button` (loaded target only); the delete confirmation

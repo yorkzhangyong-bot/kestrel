@@ -27,6 +27,7 @@ def save_target(at, fill_form, hs_target):
 
 def run_one_attack(at):
     at.selectbox(key="target_select").select(1).run()
+    at.switch_page("views/attack.py").run()   # the run flow lives on the Attack page (feature 016)
     at.selectbox(key="attack_family").select("system_prompt_leak").run()
     prompt_ids = [pid for pid in at.selectbox(key="attack_prompt").options if pid is not None]
     assert prompt_ids, "the system_prompt_leak family should offer prompts"

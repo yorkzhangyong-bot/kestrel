@@ -277,7 +277,11 @@ part 2 appends one separate badge block).
 7. **Given** a user has typed into the Targets form and switches to Attack and back, **When** the Targets page
    renders again, **Then** the typed values are still there.
 8. **Given** today's offline test suite, **When** it is updated to switch to the page a control lives on before
-   driving it, **Then** every test passes with the same assertions it makes today.
+   driving it, **Then** every test passes with the same assertions it makes today, except the two structural
+   assertions the page split itself invalidates — an "Experiments" tab that is now a page, and the terms expander
+   being the only expander on its page, which the Targets card's auth-header and canary expanders end — each
+   replaced by an equally strict check on the same control (the keyed Start button; the terms text inside an
+   expander), named in the tasks (FR-047).
 
 ---
 
@@ -511,9 +515,9 @@ inspection that HTML is enabled only at the four allowed sites.
   `docs/ui/` still shows the theme.
 - **FR-004**: The application MUST match the reference's layout: the four pages, the sidebar contents, the
   two-column arrangement of Attack (setup left, run view right), Experiments (setup left, result right) and Targets
-  (form left, connection test and saved targets right), the Results page's cards row, heat map beside the chart and
-  the three tabs, the bordered cards, the status bar at the top of every page, and the reference's proportions as
-  recorded in the layout contract.
+  (form left, connection test and saved targets right), the Results page's cards row and the three tabs (part 1;
+  part 2 adds the heat map beside the chart between them), the bordered cards, the status bar at the top of every
+  page, and the reference's proportions as recorded in the layout contract.
 
 **Pages and sidebar (part 1)**
 
@@ -540,8 +544,9 @@ inspection that HTML is enabled only at the four allowed sites.
 - **FR-009**: The bootstrap that every page shares (loading the configuration, targets and families; seeding the
   form state; the sidebar) MUST behave as today on whichever page is open, and the configuration error MUST stop
   the page as today. The pending connection test runs on the Targets page after its Test connection button is
-  drawn, and the pending experiment creation on the Experiments page after its Start button, so each button shows
-  disabled while its request is in flight, as today (FR-015).
+  drawn, so that button shows disabled while the test is in flight, as today; the pending experiment creation runs
+  on the Experiments page after its Start button is drawn — a button that is disabled only without a target, as
+  today, never while its own quick creation call runs (FR-015).
 
 **Every existing control stays (part 1)**
 
@@ -578,9 +583,11 @@ inspection that HTML is enabled only at the four allowed sites.
 - **FR-014**: The Results page MUST carry today's headline cards, the Runs tab (today's table columns, the opened
   run), the Report tab (Generate report, both downloads, the preview, today's empty states) and the Profile tab
   (today's counts and recent summaries, today's empty states).
-- **FR-015**: Today's deferred-action behaviour MUST be kept for every action: a button claims its action before
-  the API call, runs it on the next pass with the button disabled, and the card refreshes from the API's response
-  (run, replay, resume, stop, decision, connection test, save, delete, experiment).
+- **FR-015**: Today's action behaviour MUST be kept for every action: the deferred actions — run, replay,
+  resume, stop, decision, connection test and experiment creation — claim their action in the button's callback
+  and run it on the next pass, the first six with their button disabled meanwhile (Start experiment is disabled
+  only without a target, as today); Save and Delete call the API in their own callbacks, as today; and the card
+  refreshes from the API's response in every case.
 - **FR-016**: Form and selection state MUST survive a page switch within a session: a half-edited Targets form,
   the attack setup choices (the ask-before-each-turn tick included) and the run selection — on Results the "Open a
   run" choice included — return unchanged when the user comes back to the page; a target picked in the sidebar
@@ -783,7 +790,11 @@ inspection that HTML is enabled only at the four allowed sites.
   sentence or a heading. Untouched existing message assertions stay, because requirement 3 keeps those messages
   and the browser suite keeps its assertions; an existing assertion that part 2's contract changes (a banner
   sentence, a run-list verdict word) is replaced by an equally strict one on the contract value, never by a
-  looser check.
+  looser check. Part 1 changes exactly two pre-existing structural assertions, both invalidated by the page split
+  itself and both named in the tasks: the "Experiments" tab check (the tab is now a page: the keyed Start button
+  on that page is checked instead) and the "only expander on the page" check of the terms expander (the Targets
+  card now has two more: the terms text inside an expander is checked instead); every other pre-existing
+  assertion stays as it is.
 - **FR-048**: Every new behaviour of this feature MUST be covered by a test written before its implementation, each
   test citing this feature; tests for the theme, the CSS and the label colours compare the application against the
   reference copy and the contract table, never against prose.

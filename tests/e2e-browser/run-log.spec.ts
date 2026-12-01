@@ -470,6 +470,7 @@ test("7. leaves the kept log and the viewer unchanged when the target's report i
   expect(after.lines.filter((line) => line.kind === 'recommender')).toHaveLength(0);
 
   await page.reload();
+  await app.openPage('Attack');
   await expect(app.runButton).toBeVisible();
   await app.selectTarget(target);
   await app.selectRun(runLabel(run));

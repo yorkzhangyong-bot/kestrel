@@ -73,7 +73,7 @@ def api(monkeypatch):
 
 def opened(api) -> AppTest:
     at = AppTest.from_file(APP, default_timeout=10).run()
-    at = at.selectbox(key="target_select").select(1).run()
+    at = at.selectbox(key="target_select").select(1).run().switch_page("views/results.py").run()
     return at.selectbox(key="open_run").select(7).run()
 
 

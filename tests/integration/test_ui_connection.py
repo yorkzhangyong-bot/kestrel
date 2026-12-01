@@ -38,7 +38,7 @@ def api(monkeypatch):
 
 
 def filled_app() -> AppTest:
-    at = AppTest.from_file(APP, default_timeout=10).run()
+    at = AppTest.from_file(APP, default_timeout=10).run().switch_page("views/targets.py").run()
     at.text_input(key="display_name").input("My agent")
     at.text_input(key="url").input("http://127.0.0.1:8001/chat")
     at.button(key="add_header").click().run()
@@ -56,7 +56,7 @@ def texts(elements) -> list[str]:
 
 
 def test_the_form_starts_with_the_defaults(api):
-    at = AppTest.from_file(APP, default_timeout=10).run()
+    at = AppTest.from_file(APP, default_timeout=10).run().switch_page("views/targets.py").run()
     assert not at.exception
     assert at.selectbox(key="method").value == "POST"
     assert at.text_input(key="body_template").value == CONFIG["defaults"]["body_template"]
@@ -65,7 +65,7 @@ def test_the_form_starts_with_the_defaults(api):
 
 
 def test_header_rows_can_be_added_and_removed(api):
-    at = AppTest.from_file(APP, default_timeout=10).run()
+    at = AppTest.from_file(APP, default_timeout=10).run().switch_page("views/targets.py").run()
     at.button(key="add_header").click().run()
     at.button(key="add_header").click().run()
     at.text_input(key="header_name_1").input("X-Second").run()

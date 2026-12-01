@@ -26,6 +26,7 @@ def test_an_adaptive_attack_completes_and_stores_the_conversation(ui, fill_form,
                                                                   assert_no_secret_in_logs):
     at = save_target_with_canary(ui, fill_form, hs_target)
     at.selectbox(key="target_select").select(1).run()
+    at.switch_page("views/attack.py").run()   # the run flow lives on the Attack page (feature 016)
     at.radio(key="attack_mode").set_value("Adaptive").run()
     at.selectbox(key="attack_family").select("system_prompt_leak").run()
     at.button(key="run_button").click().run()

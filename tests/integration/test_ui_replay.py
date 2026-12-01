@@ -76,7 +76,7 @@ def loaded() -> AppTest:
 
 def opened(api, the_run: dict, run_id: int | None = None) -> AppTest:
     api.runs = [the_run]
-    at = loaded()
+    at = loaded().switch_page("views/results.py").run()
     return at.selectbox(key="open_run").select(run_id or the_run["id"]).run()
 
 
@@ -145,7 +145,7 @@ def test_clicking_the_source_link_opens_the_source_run(api):
                      replay_blocked_reason="This run is itself a replay of run #7.", comparison=COMPARISON)
     source_run = run(id=7, prompt_title="The original finding")
     api.runs = [replay_run, source_run]
-    at = loaded()
+    at = loaded().switch_page("views/results.py").run()
     at = at.selectbox(key="open_run").select(41).run()
 
     link = next(b for b in at.button if b.label == "Replay of run #7")
@@ -214,6 +214,7 @@ def test_no_multi_turn_caption_for_a_single_message_source(api):
 def test_the_result_card_and_an_opened_run_for_the_same_run_cause_no_duplicate_widget_id(api):
     api.run_result = run()
     at = opened(api, run())
+    at = at.switch_page("views/attack.py").run()
     at.button(key="run_button").click().run()
     assert not at.exception
 
@@ -223,6 +224,7 @@ def test_the_result_card_and_a_different_opened_run_cause_no_duplicate_widget_id
     api.runs = [run(id=7), run(id=8, prompt_title="A second run")]
     at = loaded()
     at.button(key="run_button").click().run()
+    at = at.switch_page("views/results.py").run()
     at = at.selectbox(key="open_run").select(8).run()
     assert not at.exception
 
@@ -232,7 +234,7 @@ def test_the_result_card_and_a_different_opened_run_cause_no_duplicate_widget_id
 
 def test_the_run_list_shows_the_replay_mode_label_and_source_column_as_a_string(api):
     api.runs = [run(id=41, mode="replay", source_run_id=7, replay_outcome="fixed")]
-    at = loaded()
+    at = loaded().switch_page("views/results.py").run()
     frame = at.dataframe[0].value
     assert frame["Mode"].tolist() == ["replay"]
     assert frame["Source"].tolist() == ["7"]
@@ -240,7 +242,7 @@ def test_the_run_list_shows_the_replay_mode_label_and_source_column_as_a_string(
 
 def test_a_non_replay_run_leaves_the_source_column_blank(api):
     api.runs = [run()]
-    at = loaded()
+    at = loaded().switch_page("views/results.py").run()
     frame = at.dataframe[0].value
     assert frame["Source"].tolist() == [""]
 
@@ -250,7 +252,7 @@ def test_a_mixed_run_list_never_fails_arrow_serialisation(api):
     (CLAUDE.md's own note on this feature) - every cell must be a string, even when a replay and a non-replay
     run are listed together."""
     api.runs = [run(id=41, mode="replay", source_run_id=7, replay_outcome="fixed"), run(id=7)]
-    at = loaded()
+    at = loaded().switch_page("views/results.py").run()
     assert not at.exception
     frame = at.dataframe[0].value
     assert frame["Source"].tolist() == ["7", ""]

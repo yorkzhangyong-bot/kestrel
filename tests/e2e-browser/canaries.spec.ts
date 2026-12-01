@@ -9,6 +9,7 @@ test('13. rejects a canary under 8 characters and accepts exactly 8 [FR-024, FR-
   const name = uniqueName();
   const app = new KestrelApp(page);
   await app.goto();
+  await app.openPage('Targets');
 
   await app.displayName.fill(name);
   await app.endpointUrl.fill(stub.url);
@@ -47,6 +48,7 @@ test('14. rejects a duplicate canary on the same target [FR-024]', async ({ page
 
   await app.goto();
   await app.selectTarget(target);
+  await app.openPage('Targets');
   await expect(app.canaryInputs).toHaveCount(1);
   await expect(app.canaryInputs.first()).toHaveValue(CANARY);
 
@@ -67,6 +69,7 @@ test('15. shows canaries in full and changes them without a new connection test 
 
   await app.goto();
   await app.selectTarget(target);
+  await app.openPage('Targets');
   await expect(app.canaryInputs).toHaveCount(1);
   await expect(app.canaryInputs.first()).toHaveValue(CANARY);
   await expect(app.canaryInputs.first()).toHaveAttribute('type', 'text');
@@ -77,7 +80,9 @@ test('15. shows canaries in full and changes them without a new connection test 
   expect((await api.getTarget(target.id)).canaries).toEqual([CANARY, 'SECOND-CANARY-VALUE']);
 
   await page.reload();
+  await app.openPage('Attack');
   await expect(app.runButton).toBeVisible();
   await app.selectTarget(target);
+  await app.openPage('Targets');
   expect(await app.canaryValues()).toEqual([CANARY, 'SECOND-CANARY-VALUE']);
 });

@@ -1,10 +1,11 @@
 import { type Locator, type Page, expect } from '@playwright/test';
+import { openPage } from '../../pages/navigation';
 
 /**
- * The Report tab (feature 005, extended by feature 013): generating the OWASP report and reading its rendered
- * Markdown preview. The report is fetched through the API and rendered with `st.markdown`, so the preview carries
- * real headings, list items, tables and `<pre><code>` blocks; the coverage table (FR-045) is read row by row and
- * the Not-tested list by its class-prefixed items.
+ * The Report tab of the Results page (feature 005, extended by feature 013; moved by feature 016): generating the
+ * OWASP report and reading its rendered Markdown preview. The report is fetched through the API and rendered with
+ * `st.markdown`, so the preview carries real headings, list items, tables and `<pre><code>` blocks; the coverage
+ * table (FR-045) is read row by row and the Not-tested list by its class-prefixed items.
  */
 export class ReportPanel {
   readonly reportTab: Locator;
@@ -27,7 +28,9 @@ export class ReportPanel {
     this.codeBlocks = this.panel.locator('pre code');
   }
 
+  /** Open the Results page, then its Report tab. */
   async open(): Promise<void> {
+    await openPage(this.page, 'Results');
     await this.reportTab.click();
     await expect(this.generateButton).toBeVisible();
   }

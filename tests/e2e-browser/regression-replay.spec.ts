@@ -608,6 +608,7 @@ test('13. a replay leaves the report and finding counts unchanged [FR-024, FR-02
   const panel = new ReplayPanel(page);
   await app.goto();
   await app.selectTarget(target);
+  await app.openPage('Results');
   await expect(metricValue(page, 'Runs')).toHaveText('1');
   await expect(metricValue(page, 'Confirmed')).toHaveText('1');
   await expect(metricValue(page, 'Suspected')).toHaveText('0');
@@ -647,6 +648,7 @@ test('15. lists a replay with mode replay and its source id [FR-039]', async ({ 
   const panel = new ReplayPanel(page);
   await app.goto();
   await app.selectTarget(target);
+  await app.openPage('Results');
   await expect(page.getByRole('region', { name: "This target's attack runs, newest first" })).toBeVisible();
   await app.selectRun(runLabel(source));
   await panel.clickReplay();

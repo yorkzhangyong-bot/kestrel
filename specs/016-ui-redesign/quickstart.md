@@ -83,7 +83,8 @@ npx playwright test
 
 ## Expected outcomes
 
-- Part 1: every pre-existing UI test passes with its assertions unchanged (only `switch_page` calls added); the
+- Part 1: every pre-existing UI test passes with its assertions unchanged (only `switch_page` calls added, plus
+  the two structural replacements `tasks.md` T010 and T012 name); the
   new theme/CSS, pages, persistence, status bar, safety and inventory tests pass; ruff clean; coverage of `src`
   unchanged (no `src/` change); the browser suite green on the heal workflow.
 - Part 2: the label, run view, last-run, Results, OWASP-class and Experiments-extras tests pass; the e2e walks

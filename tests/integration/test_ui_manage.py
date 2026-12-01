@@ -47,7 +47,7 @@ def api(monkeypatch):
 
 def loaded_app() -> AppTest:
     at = AppTest.from_file(APP, default_timeout=10).run()
-    return at.selectbox(key="target_select").select(1).run()
+    return at.selectbox(key="target_select").select(1).run().switch_page("views/targets.py").run()
 
 
 def test_the_picker_offers_new_target_and_saved_targets(api):

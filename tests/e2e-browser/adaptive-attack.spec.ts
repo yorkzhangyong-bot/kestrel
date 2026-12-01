@@ -354,6 +354,7 @@ test('10. deletes a target with its adaptive runs [FR-022]', async ({ page, api,
 
   expect(await app.targetOptions()).not.toContain(`${target.name} · ${target.url}`);
   await expect(app.targetSelect).toHaveValue('New target');
+  await app.openPage('Results');
   await expect(page.getByText('Select a saved target to see its runs.', { exact: true })).toBeVisible();
 
   expect(await api.getTargetStatus(target.id)).toBe(404);
@@ -383,6 +384,7 @@ test('11. keeps an adaptive run after a page reload [FR-022, SC-010]', async ({ 
   await expect(app.turnCaptions).toHaveText(['Turn 1 · attacker']);
 
   await page.reload();
+  await app.openPage('Attack');
   await expect(app.runButton).toBeVisible();
   await app.selectTarget(target);
   expect(runOnlyOptions(await app.openRunOptions())).toContain(label);

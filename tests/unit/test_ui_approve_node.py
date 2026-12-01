@@ -75,7 +75,7 @@ def loaded() -> AppTest:
 
 def opened(api, the_run: dict) -> AppTest:
     api.runs = [the_run]
-    at = loaded()
+    at = loaded().switch_page("views/results.py").run()
     return at.selectbox(key="open_run").select(the_run["id"]).run()
 
 

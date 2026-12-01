@@ -81,6 +81,10 @@ shown = run_selection
 
 The detail is `run_result` when its id equals `shown`, else `api_client.get_run(shown)`.
 
+Part 1 ships the first step only: `shown = run_selection`, else `run_result["id"]` when a `run_result` exists
+with no selection (an action or a test placed it directly), else nothing; the attention-first and newest
+fallbacks are part 2 (T039).
+
 ### Status bar
 
 From the selected target summary and the runs list: `confirmed = count(finding and hard_evidence)`,

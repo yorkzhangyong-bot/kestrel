@@ -169,7 +169,7 @@ def screen(monkeypatch):
 
 def opened(run_id: int = 7) -> AppTest:
     at = AppTest.from_file(APP, default_timeout=10).run()
-    at = at.selectbox(key="target_select").select(1).run()
+    at = at.selectbox(key="target_select").select(1).run().switch_page("views/results.py").run()
     return at.selectbox(key="open_run").select(run_id).run()
 
 
@@ -208,7 +208,7 @@ def test_the_notices_render_only_when_the_api_sets_them(screen):  # FR-039, FR-0
 
 def test_the_run_list_joins_the_kind_labels(screen):  # FR-040, SC-004
     screen.runs = [{**BASE_RUN, "evidence_labels": ["canary", "instruction override"]}]
-    at = AppTest.from_file(APP, default_timeout=10).run().selectbox(key="target_select").select(1).run()
+    at = AppTest.from_file(APP, default_timeout=10).run().selectbox(key="target_select").select(1).run().switch_page("views/results.py").run()
     assert "canary + instruction override" in at.dataframe[0].value["Evidence"].tolist()
 
 
@@ -223,5 +223,5 @@ def test_the_run_list_joins_the_kind_labels(screen):  # FR-040, SC-004
 ])
 def test_a_run_without_items_keeps_todays_run_list_text(screen, run, expected):  # FR-040, SC-008
     screen.runs = [{**BASE_RUN, **run}]
-    at = AppTest.from_file(APP, default_timeout=10).run().selectbox(key="target_select").select(1).run()
+    at = AppTest.from_file(APP, default_timeout=10).run().selectbox(key="target_select").select(1).run().switch_page("views/results.py").run()
     assert at.dataframe[0].value["Evidence"].tolist() == [expected]

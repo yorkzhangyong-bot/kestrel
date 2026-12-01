@@ -65,19 +65,19 @@ def test_the_attack_panel_has_the_experience_toggle_default_on(api):
 
 
 def test_the_form_has_the_purpose_field_filled_from_the_target(api):
-    at = loaded()
+    at = loaded().switch_page("views/targets.py").run()
     field = at.text_input(key="description")
     assert field.value == "a customs classification assistant"   # FR-020
 
 
 def test_a_run_not_written_back_shows_a_warning(api):
-    at = loaded()
+    at = loaded().switch_page("views/results.py").run()
     at.selectbox(key="open_run").select(7).run()
     assert any("experience store" in w.value.lower() for w in at.warning)   # FR-010
 
 
 def test_the_profile_shows_counts_and_recent_summaries(api):
-    at = loaded()
+    at = loaded().switch_page("views/results.py").run()
     texts = [t.value for t in at.text] + [c.value for c in at.code] + [c.value for c in at.caption]
     blob = " ".join(texts)
     assert "system_prompt_leak" in blob and "held both times" in blob   # FR-022
