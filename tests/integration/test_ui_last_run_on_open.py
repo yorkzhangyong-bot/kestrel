@@ -156,6 +156,46 @@ def test_the_no_runs_and_no_target_captions(api):  # FR-027
     assert recent_keys(at) == [] and len(at.get("chat_message")) == 0 and api.fetched == []
 
 
+def test_a_failed_fetch_of_the_shown_run_shows_the_error(api, monkeypatch):  # FR-027
+    api.runs = [run(9, "2026-11-30T14:30:00Z")]
+
+    def failing_get_run(run_id):
+        raise api_client.ApiError(500, {"error": {"code": "boom", "field": None, "message": "run 9 is gone"}})
+
+    monkeypatch.setattr(api_client, "get_run", failing_get_run)
+    at = loaded()
+    assert "run 9 is gone" in [e.value for e in at.error]
+    assert showing_caption(at) is None and len(at.get("chat_message")) == 0
+    assert not [b for b in at.button if b.key and b.key.startswith("replay_button_")]
+
+
+def test_replaying_the_run_shown_by_fallback_keeps_the_source_shown(api, monkeypatch):  # FR-028
+    """An action on the shown run refreshes it, as today: after Replay the source stays the run shown (it becomes
+    the selection), with the replay's outcome and comparison beneath its banner (review round 1, finding 5)."""
+    source = run(7, "2026-11-30T14:00:00Z", verdict="succeeded", hard_evidence=True, judge_used=False, judge_model=None,
+                 finding=True, replayable=True, replay_blocked_reason=None, evidence_kinds=["canary_in_reply"],
+                 evidence_labels=["canary"])
+    api.runs = [source]
+    replay = run(8, "2026-11-30T14:10:00Z", mode="replay", source_run_id=7, replay_outcome="fixed",
+                 comparison={**COMPARISON, "replay_run_id": 8},
+                 replay_blocked_reason="This run is itself a replay of run #7.")
+
+    def replay_run(run_id):
+        api.runs.insert(0, replay)
+        return replay
+
+    monkeypatch.setattr(api_client, "replay_run", replay_run)
+    at = loaded()
+    assert shown_id(at) == 7 and at.session_state.get("run_selection") is None
+    at = at.button(key="replay_button_result_7").click().run()
+    assert at.session_state["run_selection"] == 7
+    assert shown_id(at) == 7 and shown_prompt(at, 7)
+    assert [b.key for b in at.button if b.key and b.key.startswith("replay_button_")] == ["replay_button_result_7"]
+    assert any(m.value == "Outcome: fixed" for m in at.markdown)
+    assert [b for b in at.button if b.key == "open_source_result_8"]   # the link rides the replay's id
+    assert recent_keys(at) == ["recent_run_8", "recent_run_7"]   # the replay is listed, the source stays shown
+
+
 # ---- the recent runs (FR-028) ----
 
 
@@ -201,39 +241,46 @@ def test_the_latest_selection_wins(api):  # FR-016, FR-028, FR-037
     at = loaded()
     assert shown_id(at) == 41 and at.session_state.get("runs_table_epoch", 0) == 0
 
-    # A finished run names itself, then a recent-run click: each bumps the table's epoch.
+    def epoch(at: AppTest) -> int:
+        return at.session_state["runs_table_epoch"]
+
+    # A finished run names itself (its selection and the reloaded list each bump the table's epoch), then a
+    # recent-run click bumps it again.
     at = at.button(key="run_button").click().run()
     assert at.session_state["run_selection"] == 9 and shown_id(at) == 9
-    assert at.session_state["runs_table_epoch"] == 1
+    after_run = epoch(at)
+    assert after_run >= 1
     at = at.button(key="recent_run_8").click().run()
     assert at.session_state["run_selection"] == 8 and shown_id(at) == 8
-    assert at.session_state["runs_table_epoch"] == 2
+    after_click = epoch(at)
+    assert after_click == after_run + 1
 
     # Results opens the same selection; the live table key carries the epoch; a row click sets the selection
     # without a bump and re-seeds the selectbox.
     at = on(at, "results")
     assert at.selectbox(key="open_run").value == 8 and shown_prompt(at, 8)
-    assert [d.key for d in at.dataframe if d.key] == ["runs_table_1_2"]
-    at.session_state["runs_table_1_2"] = {"selection": {"rows": [3], "columns": []}}   # the fourth row: run 7
+    assert [d.key for d in at.dataframe if d.key] == [f"runs_table_1_{after_click}"]
+    at.session_state[f"runs_table_1_{after_click}"] = {"selection": {"rows": [3], "columns": []}}   # row 4: run 7
     at = at.run()
     assert at.session_state["run_selection"] == 7 and at.selectbox(key="open_run").value == 7
-    assert at.session_state["runs_table_epoch"] == 2 and shown_prompt(at, 7)
+    assert epoch(at) == after_click and shown_prompt(at, 7)
 
     # The selectbox wins next and re-keys the table (no stale highlight); the same row can be chosen again.
     at = at.selectbox(key="open_run").select(6).run()
     assert at.session_state["run_selection"] == 6 and shown_prompt(at, 6)
-    assert at.session_state["runs_table_epoch"] == 3
-    assert [d.key for d in at.dataframe if d.key] == ["runs_table_1_3"]
-    at.session_state["runs_table_1_3"] = {"selection": {"rows": [3], "columns": []}}
+    after_select = epoch(at)
+    assert after_select == after_click + 1
+    assert [d.key for d in at.dataframe if d.key] == [f"runs_table_1_{after_select}"]
+    at.session_state[f"runs_table_1_{after_select}"] = {"selection": {"rows": [3], "columns": []}}
     at = at.run()
     assert at.session_state["run_selection"] == 7 and at.selectbox(key="open_run").value == 7
 
     # The source link on a replay opens the source run; Attack then shows the same selection.
     at = at.selectbox(key="open_run").select(41).run()
-    assert at.session_state["run_selection"] == 41 and at.session_state["runs_table_epoch"] == 4
+    assert at.session_state["run_selection"] == 41 and epoch(at) == after_select + 1
     at = at.button(key="open_source_opened_41").click().run()
     assert at.session_state["run_selection"] == 7 and at.selectbox(key="open_run").value == 7
-    assert at.session_state["runs_table_epoch"] == 5 and shown_prompt(at, 7)
+    assert epoch(at) == after_select + 2 and shown_prompt(at, 7)
     at = on(at, "attack")
     assert shown_id(at) == 7 and shown_prompt(at, 7)
     assert showing_caption(at).endswith(source["prompt_title"])

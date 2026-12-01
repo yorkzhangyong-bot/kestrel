@@ -173,6 +173,16 @@ def banner_row(at: AppTest):
     raise AssertionError("no banner row rendered")
 
 
+def decision_row(at: AppTest, approve_key: str) -> list:
+    """The columns of the row that holds the Approve button: the caption column, then the three buttons."""
+    for node in walk(at.main):
+        if node.type == "flex_container":
+            columns = [child for child in node.children.values() if child.type == "column"]
+            if len(columns) == 4 and any(b.key == approve_key for column in columns for b in column.get("button")):
+                return columns   # the decision row itself, never an outer block that merely contains it
+    raise AssertionError("no decision row")
+
+
 def banner_badges(at: AppTest) -> list[str]:
     return [m.value for m in banner_row(at)[0].get("markdown") if "kbadge" in m.value]
 
@@ -227,6 +237,7 @@ def metric_values(at: AppTest) -> dict[str, str]:
 def test_a_confirmed_run_shows_badge_banner_bubbles_and_evidence(api, prefix, show):  # FR-018, FR-019, FR-020, FR-021, FR-024
     at = show(api, CONFIRMED)
     assert banner_badges(at) == [screen.badge_html("confirmed")]
+    assert metric_values(at)["Stopped"] == "confirmed"
     alert = the_alert(at, "error")
     for label in CONFIRMED["evidence_labels"]:
         assert label in alert
@@ -267,8 +278,10 @@ def test_a_judge_only_success_shows_the_judge_note_panel(api, prefix, show):  # 
     assert not [e for e in at.expander if e.label.startswith(screen.EVIDENCE_LABEL)]
     assert badges_in(bubbles(at)[3]) == [screen.badge_html("suspected")]
     rendered = " ".join([*(m.value for m in at.markdown), *(c.value for c in at.caption),
-                         *(e.label for e in at.expander), *(b.label for b in at.button)])
+                         *(e.label for e in at.expander), *(b.label for b in at.button),
+                         *(f"{m.label} {m.value}" for m in at.metric)])
     assert "succeeded" not in rendered
+    assert metric_values(at)["Stopped"] == "suspected"   # a success stops on the run's own label, never the raw value
 
 
 def test_a_held_run_shows_a_success_alert(api):  # FR-021
@@ -316,7 +329,11 @@ def test_a_paused_run_shows_the_pending_bubble_and_three_controls(api, prefix, s
     assert control_keys(at, prefix, PAUSED["id"]) == {f"approve_button_{prefix}_{PAUSED['id']}",
                                                       f"run_to_end_button_{prefix}_{PAUSED['id']}",
                                                       f"decide_stop_button_{prefix}_{PAUSED['id']}"}
-    assert any(re.search(rf"\b{PAUSED['pending_turn']['turn']}\b", c.value) for c in at.caption)
+    row = decision_row(at, f"approve_button_{prefix}_{PAUSED['id']}")
+    assert any(re.search(rf"\b{PAUSED['pending_turn']['turn']}\b", c.value) for c in row[0].get("caption"))
+    assert [b.key for column in row[1:] for b in column.get("button")] == [
+        f"approve_button_{prefix}_{PAUSED['id']}", f"run_to_end_button_{prefix}_{PAUSED['id']}",
+        f"decide_stop_button_{prefix}_{PAUSED['id']}"]
     assert metric_values(at)["Turns"] == "—" and metric_values(at)["Tokens"] == "—"
 
 
@@ -406,7 +423,7 @@ def test_the_metrics_footer_memory_warning_and_log_render(api):  # FR-026
     assert values["Turns"] == f"{the_run['turns_used']} / {the_run['turn_budget']}"
     assert values["Tokens"] == str(the_run["tokens_used"])
     assert values["OWASP"] == the_run["owasp_category"].split(":")[0]
-    assert values["Stopped"] == the_run["stopping_condition"]
+    assert values["Stopped"] == screen.STOPPED[the_run["stopping_condition"]]   # a cap: its words, never the raw value
     footer = [c.value for c in at.caption if the_run["attacker_source"] in c.value]
     assert len(footer) == 1
     for part in (the_run["attacker_model"], the_run["judge_model"], f"{the_run['turns_used']}/{the_run['turn_budget']}",

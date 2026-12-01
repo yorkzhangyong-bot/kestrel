@@ -261,12 +261,17 @@ def verdict_counts(runs: list[dict]) -> list[tuple[str, int]]:
 
 
 def verdict_chart(runs: list[dict], *, height: int, horizontal: bool = False) -> None:
-    """The runs-by-verdict bar chart (016/FR-036, FR-040; research D4): a long-format frame with a colour
-    column of the labels' hex pairs, which tests read back from the chart's own dataset."""
+    """The runs-by-verdict bar chart (016/FR-036, FR-040): a wide frame with one column per label present and the
+    counts on the diagonal, so Streamlit gives the colour scale an explicit domain (the column names) paired with
+    `color=` in that order, and `sort=False` keeps the label axis in the contract's label order. A long frame with a
+    colour column sets only the scale's range, which Vega-Lite pairs with its alphabetical default domain — every
+    bar in another label's colour (review round 1, finding 1). Tests read the scale and the diagonal back."""
     counts = verdict_counts(runs)
-    frame = pd.DataFrame({"label": [label for label, _ in counts], "count": [count for _, count in counts],
-                          "colour": [LABELS[label][0] for label, _ in counts]})
-    st.bar_chart(frame, x="label", y="count", color="colour", height=height, horizontal=horizontal, width="stretch")
+    labels = [label for label, _ in counts]
+    wide = pd.DataFrame({label: [count if row == label else None for row in labels] for label, count in counts},
+                        index=labels)
+    st.bar_chart(wide, color=[LABELS[label][0] for label in labels], sort=False, stack=True, height=height,
+                 horizontal=horizontal, width="stretch")
 
 
 def _stamp(value: str) -> str:
@@ -617,6 +622,16 @@ def set_run_selection(run_id: int | None, *, from_table: bool = False) -> None:
         st.session_state["runs_table_epoch"] = st.session_state.get("runs_table_epoch", 0) + 1
 
 
+def reload_runs() -> None:
+    """After an action changes the target's runs (a run, a replay, a resume, a stop, a decision): the list reloads
+    and the Runs table is re-keyed and forgets its remembered rows (016/FR-037; review round 1, finding 3). The
+    row indexes shift when the list changes and Streamlit keeps a dataframe's selection by key, so a kept key
+    would highlight whichever run slid into the old index while the opened run stayed the same."""
+    st.session_state["runs"] = None
+    st.session_state["runs_table_epoch"] = st.session_state.get("runs_table_epoch", 0) + 1
+    st.session_state["runs_table_prev"] = []
+
+
 def remember_result(run: dict | None) -> None:
     """A run the user just acted on is the card to show (`run_result`, the key the e2e tests read) and the run
     selection both pages show (016/FR-016, FR-051)."""
@@ -634,7 +649,7 @@ def run_pending_run() -> None:
     try:
         with st.spinner("Running the attack… (an adaptive attack can take a few minutes)"):
             remember_result(api_client.run_attack(payload))
-        st.session_state["runs"] = None  # reload the runs list for this target
+        reload_runs()
         st.session_state["targets"] = None  # reload the selector's needs_attention cue too (014/FR-062)
     except api_client.ApiError as error:
         st.session_state["run_result"] = None
@@ -644,7 +659,10 @@ def run_pending_run() -> None:
 
 def start_replay(run_id: int) -> None:
     """Replay-button callback (feature 012): capture now; it runs on the next pass with the button disabled,
-    mirroring start_run."""
+    mirroring start_run. The replayed run becomes the run selection (016/FR-028): an action on the shown run
+    refreshes it, so a source the Attack page showed by its fallback stays shown with the outcome and the
+    comparison beneath its banner, instead of giving way to the replay as the newest run."""
+    set_run_selection(run_id)
     st.session_state["pending_replay"] = run_id
     st.session_state["replay_notice"] = None
 
@@ -670,7 +688,7 @@ def run_pending_resume() -> None:
         with st.spinner("Resuming…"):
             resumed = api_client.resume_run(run_id)
         remember_result(resumed)   # the card refreshes, never the stale pre-resume state
-        st.session_state["runs"] = None   # reload the runs list for this target
+        reload_runs()
         st.session_state["targets"] = None
     except api_client.ApiError as error:
         st.session_state["resume_stop_notice"] = api_message(error)
@@ -686,7 +704,7 @@ def run_pending_stop() -> None:
         with st.spinner("Stopping…"):
             stopped = api_client.stop_run(run_id)
         remember_result(stopped)   # the card refreshes, never the stale pre-stop state
-        st.session_state["runs"] = None
+        reload_runs()
         st.session_state["targets"] = None
     except api_client.ApiError as error:
         st.session_state["resume_stop_notice"] = api_message(error)
@@ -708,7 +726,7 @@ def run_pending_decision() -> None:
         with st.spinner("Deciding…"):
             decided = api_client.decide_run(pending["run_id"], pending["turn"], pending["decision"])
         remember_result(decided)   # the card refreshes to the run's new state, never the stale pause
-        st.session_state["runs"] = None   # reload the runs list for this target
+        reload_runs()
         st.session_state["targets"] = None
     except api_client.ApiError as error:
         st.session_state["resume_stop_notice"] = api_message(error)
@@ -751,7 +769,7 @@ def run_pending_replay() -> None:
     try:
         with st.spinner("Replaying…"):
             st.session_state["replay_result"] = api_client.replay_run(run_id)
-        st.session_state["runs"] = None  # reload the runs list for this target
+        reload_runs()
     except api_client.ApiError as error:
         st.session_state["replay_result"] = None
         st.session_state["replay_notice"] = api_message(error)
@@ -1354,7 +1372,14 @@ def _render_metrics(run: dict) -> None:
         turns = "1 / 1"
     tokens = METRIC_DASH if run.get("tokens_used") is None else str(run["tokens_used"])
     owasp = (run.get("owasp_category") or "").split(":")[0] or METRIC_DASH
-    stopped = run.get("stopping_condition") or METRIC_DASH
+    # Words from constants, never the raw value: a cap reads its STOPPED words, a success the run's own label
+    # (confirmed or suspected — "succeeded" appears nowhere, 016/FR-031), a null value "—" (review round 1,
+    # finding 2).
+    condition = run.get("stopping_condition")
+    if condition == "succeeded":
+        stopped = verdict_label(run) or METRIC_DASH
+    else:
+        stopped = STOPPED.get(condition or "") or METRIC_DASH
     columns = st.columns(4)
     for column, label, value in zip(columns, ("Turns", "Tokens", "OWASP", "Stopped"), (turns, tokens, owasp, stopped)):
         column.metric(label, value)

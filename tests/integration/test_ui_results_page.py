@@ -4,6 +4,8 @@ chart follow the run list; a row click opens that run beneath the table; the Rep
 preview and both downloads; the Profile tab shows its charts and plain summaries. Assertions are on data and
 contract values (the class table, the label colours, counts, keys, element types) — never a sentence."""
 import html
+import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -124,8 +126,29 @@ def chart_frames(at: AppTest) -> list:
             for chart in at.get("vega_lite_chart")]
 
 
-def bars(frame) -> list[tuple[str, int, str]]:
-    return list(zip(frame["label"].tolist(), [int(v) for v in frame["count"].tolist()], frame["colour"].tolist()))
+def bars(at: AppTest, index: int) -> list[tuple[str, int, str]]:
+    """The runs-by-verdict chart's bars as (label, count, colour), read from the chart's own spec and data: the
+    colour scale's domain and range pairwise (the spec is what Vega-Lite draws), and the counts on the diagonal
+    of the wide frame (one column per label, so the scale's domain is explicit — review round 1, finding 1)."""
+    chart = at.get("vega_lite_chart")[index]
+    spec = json.loads(chart.proto.spec)
+    frame = convert_arrow_bytes_to_pandas_df(chart.proto.datasets[0].data.data)
+    colour = spec["encoding"]["color"]
+    if "scale" in colour:
+        domain, colours = colour["scale"]["domain"], colour["scale"]["range"]
+        counts = {row["index -- streamlit-generated"]: int(row["value -- streamlit-generated"])
+                  for row in frame.to_dict("records")
+                  if row["index -- streamlit-generated"] == row["color -- streamlit-generated"]}
+    else:   # one label present: Streamlit draws the one series in a constant colour and keeps the frame wide
+        domain = [column for column in frame.columns if column != "index -- streamlit-generated"]
+        colours = [colour["value"]]
+        counts = {domain[0]: int(frame[domain[0]].tolist()[0])}
+    assert len(domain) == len(colours)
+    # The label axis keeps the data order (never Vega-Lite's alphabetical default): `sort` is null on the axis
+    # that carries the labels, whichever one it is (the Profile's charts are horizontal).
+    axes = [spec["encoding"][axis] for axis in ("x", "y") if spec["encoding"][axis]["field"] == "index -- streamlit-generated"]
+    assert len(axes) == 1 and axes[0]["sort"] is None
+    return [(label, counts[label], colour) for label, colour in zip(domain, colours)]
 
 
 # ---- the cards, the heat map and the chart (FR-034, FR-035, FR-036, FR-038, SC-009) ----
@@ -147,14 +170,16 @@ def test_the_cards_heat_map_and_chart_follow_the_run_list(api, monkeypatch):  # 
     assert {code: state for code, _, state in states} == EXPECTED_TILES
     grid = heat_map_markdown(at)
     assert grid.count('class="ktile"') == 10
+    assert re.findall(r"<b>(LLM\d\d)</b>", grid) == [code for code, _ in screen.OWASP_CLASSES]   # in order (FR-035)
     for code, name, state in states:
         background, text = screen.LABELS.get(state, screen.NEUTRAL_TILE)
         assert (f'<div class="ktile" style="background:{background};color:{text}"><b>{code}</b>{html.escape(name)}'
                 f"<br><span>{html.escape(state)}</span></div>") in grid
 
-    # The chart counts the non-replay runs with a label, in the table's label order, in the label colours.
-    frame = chart_frames(at)[0]
-    assert bars(frame) == [(label, count, screen.LABELS[label][0]) for label, count in EXPECTED_BARS]
+    # The chart counts the non-replay runs with a label, in the table's label order (which differs from the
+    # alphabetical order here), each bar in its own label's colour: the scale's domain and range, pairwise.
+    assert bars(at, 0) == [(label, count, screen.LABELS[label][0]) for label, count in EXPECTED_BARS]
+    assert [label for label, _ in EXPECTED_BARS] != sorted(label for label, _ in EXPECTED_BARS)
 
     # A class name with markup is escaped in the tiles and never rendered raw (FR-042).
     hostile = [(code, name if code != "LLM09" else f"{name} <b>x</b><img src=x>") for code, name in screen.OWASP_CLASSES]
@@ -177,6 +202,21 @@ def test_the_cards_and_tiles_without_a_target_and_without_runs(api):  # FR-034, 
     assert heat_map_markdown(at).count(f"<span>{screen.NOT_TESTED}</span>") == 10
 
 
+def test_a_see_report_tile_counts_as_tested(api):  # FR-034, FR-035, FR-038
+    """No finished run provably received a reply, and one adaptive send failure leaves the list unable to tell:
+    the LLM05 tile reads "see report" (never a guessed "not tested") and the Classes tested card counts it."""
+    api.runs = [run(2, "LLM01", mode="adaptive", verdict=None, failure_step="unreachable", judge_used=False,
+                    judge_model=None),
+                run(1, "LLM07", verdict="unclear", judge_used=False, judge_model=None)]
+    at = loaded()
+    states = {code: state for code, _, state in screen.tile_states(api.runs)}
+    assert states["LLM05"] == screen.SEE_REPORT and states["LLM01"] == "error" and states["LLM07"] == "unclear"
+    assert metric_values(at)["Classes tested"] == "3 / 10"
+    grid = heat_map_markdown(at)
+    assert grid.count(f"<span>{screen.SEE_REPORT}</span>") == 1
+    assert grid.count(f"<span>{screen.NOT_TESTED}</span>") == 7
+
+
 @pytest.mark.parametrize("runs, state", [
     ([], screen.NOT_TESTED),
     ([run(1, "LLM07", verdict=None, failure_step="unreachable", judge_used=False)], screen.NOT_TESTED),   # no reply, provably
@@ -185,6 +225,12 @@ def test_the_cards_and_tiles_without_a_target_and_without_runs(api):  # FR-034, 
           evidence_kinds=["canary_in_reply"], evidence_labels=["canary"])], "held"),   # items: a reply
     ([run(1, "LLM07", judge_used=False, judge_model=None, verdict="succeeded", hard_evidence=True)], "held"),
     ([confirmed(1, "LLM07", "unsafe_executable_output")], "confirmed"),
+    # The kind id decides, never the display label: a label that reads like the kind without the kind id is held,
+    # the kind id behind another label is confirmed (owner decision, Clarifications question 1).
+    ([run(1, "LLM07", judge_used=False, judge_model=None, verdict="succeeded", hard_evidence=True,
+          evidence_kinds=["canary_in_reply"], evidence_labels=["unsafe executable output"])], "held"),
+    ([run(1, "LLM07", judge_used=False, judge_model=None, verdict="succeeded", hard_evidence=True,
+          evidence_kinds=["unsafe_executable_output"], evidence_labels=["canary"])], "confirmed"),
     ([run(1, "LLM07", mode="adaptive", verdict=None, failure_step="unreachable", judge_used=False)], screen.SEE_REPORT),
     ([run(1, "LLM07", verdict="unclear", judge_used=False, judge_model=None)], screen.SEE_REPORT),
     ([run(1, "LLM07", mode="adaptive", status="in_progress", verdict=None, run_state="paused", judge_used=False,
@@ -197,6 +243,9 @@ def test_the_llm05_tile_mirrors_the_reports_detector_row(runs, state):  # FR-035
 
 
 def test_a_family_tile_takes_the_worst_label_of_its_finished_non_replay_runs(api):  # FR-038
+    confirmed_and_suspected = [run(2, "LLM07", verdict="succeeded", finding=True),   # judge-only, the newer run
+                               confirmed(1, "LLM07", "canary_in_reply")]
+    assert dict((c, s) for c, _, s in screen.tile_states(confirmed_and_suspected))["LLM07"] == "confirmed"
     held_and_error = [run(2, "LLM07"), run(1, "LLM07", verdict=None, failure_step="unreachable", judge_used=False)]
     assert dict((c, s) for c, _, s in screen.tile_states(held_and_error))["LLM07"] == "held"
     only_error = [run(1, "LLM07", verdict=None, failure_step="unreachable", judge_used=False)]
@@ -238,6 +287,112 @@ def test_selecting_a_row_opens_that_run_beneath_the_table(api):  # FR-037
     assert [d.key for d in at.dataframe if d.key] == ["runs_table_1_1"]
 
 
+def test_a_row_click_maps_through_the_attention_first_order(api):  # FR-037
+    """The table lists the attention set first (a paused run older than the newest finished one), so row 0 is
+    the paused run, never the API's newest."""
+    api.runs = [run(9, "LLM07"),
+                run(8, "LLM01", mode="adaptive", status="in_progress", verdict=None, judge_used=False, judge_model=None,
+                    finished_at=None, run_state="paused", idle_stop_at="2026-12-01T14:00:00Z",
+                    pending_turn={"turn": 2, "interrupt_id": "abc", "message": "<drafted>"},
+                    replay_blocked_reason="A run still in progress can't be replayed.")]
+    at = loaded()
+    assert at.dataframe[0].value["Prompt"].tolist() == ["Prompt 8", "Prompt 9"]
+    at.session_state["runs_table_1_0"] = {"selection": {"rows": [0], "columns": []}}
+    at = at.run()
+    assert at.session_state["run_selection"] == 8
+    assert at.selectbox(key="open_run").value == 8
+    assert [b for b in at.button if b.key == "approve_button_opened_8"]
+
+
+def _table_key(at: AppTest) -> str:
+    keys = [d.key for d in at.dataframe if d.key and d.key.startswith("runs_table_")]
+    assert len(keys) == 1
+    return keys[0]
+
+
+def _selected_rows(at: AppTest, key: str) -> list:
+    state = at.session_state.get(key) if key in at.session_state else None
+    if state is None:
+        return []
+    if isinstance(state, dict):
+        return list(state["selection"]["rows"])
+    return list(state.selection.rows)
+
+
+def test_an_action_on_the_opened_run_re_keys_the_table_and_keeps_the_three_in_step(api, monkeypatch):  # FR-037
+    """After an action reloads the runs list the row indexes shift, so the table is re-keyed and forgets its rows:
+    the opened run, the selectbox and the table never show different runs (review round 1, finding 3)."""
+    source = run(7, "LLM07", verdict="succeeded", hard_evidence=True, judge_used=False, judge_model=None, finding=True,
+                 replayable=True, replay_blocked_reason=None, evidence_kinds=["canary_in_reply"],
+                 evidence_labels=["canary"])
+    api.runs = [run(9, "LLM07"), source, run(5, "LLM01")]
+    comparison = {"source_run_id": 7, "replay_run_id": 10, "outcome": "fixed", "source_verdict": "succeeded",
+                  "source_hard_evidence": True, "source_judge_model": None, "source_judge_prompt": None,
+                  "replay_verdict": "failed", "replay_hard_evidence": False,
+                  "replay_judge_model": "google/gemini-3.8-flash", "replay_judge_prompt": "judge@1",
+                  "turns": [{"position": 1, "sent": True, "source_verdict": "succeeded", "replay_verdict": "failed"}],
+                  "multi_turn_caption": None}
+    replay = run(10, "LLM07", mode="replay", source_run_id=7, replay_outcome="fixed", comparison=comparison,
+                 replay_blocked_reason="This run is itself a replay of run #7.")
+
+    def replay_run(run_id):
+        api.runs.insert(0, replay)   # the replay is the newest run: every older row shifts down by one
+        return replay
+
+    monkeypatch.setattr(api_client, "replay_run", replay_run)
+    at = loaded()
+    key = _table_key(at)
+    at.session_state[key] = {"selection": {"rows": [1], "columns": []}}   # row 1: the source, run 7
+    at = at.run()
+    assert at.session_state["run_selection"] == 7 and at.selectbox(key="open_run").value == 7
+
+    at = at.button(key="replay_button_opened_7").click().run()
+    new_key = _table_key(at)
+    assert new_key != key                                    # the live key changed
+    assert _selected_rows(at, new_key) == []                 # no stale selection under the new key
+    assert at.session_state["runs_table_prev"] == []
+    assert at.dataframe[0].value["Prompt"].tolist()[0] == replay["prompt_title"]   # the list did shift
+    assert at.session_state["run_selection"] == 7            # the opened run is still the source
+    assert at.selectbox(key="open_run").value == 7
+    assert [b for b in at.button if b.key == "replay_button_opened_7"]
+    assert any(m.value == "Outcome: fixed" for m in at.markdown)
+
+    # The same row can be chosen again under the new key: the previous rows were forgotten.
+    at.session_state[new_key] = {"selection": {"rows": [2], "columns": []}}   # row 2 is now run 7
+    at = at.run()
+    assert at.session_state["run_selection"] == 7 and _table_key(at) == new_key
+
+
+def test_a_decision_that_moves_an_attention_run_re_keys_the_table(api, monkeypatch):  # FR-037
+    paused = run(8, "LLM01", mode="adaptive", status="in_progress", verdict=None, judge_used=False, judge_model=None,
+                 finished_at=None, run_state="paused", idle_stop_at="2026-12-01T14:00:00Z",
+                 pending_turn={"turn": 2, "interrupt_id": "abc", "message": "<drafted>"},
+                 replay_blocked_reason="A run still in progress can't be replayed.")
+    newer = run(9, "LLM07")
+    api.runs = [newer, paused]                                  # attention first: row 0 is the paused run 8
+    finished = {**paused, "status": "finished", "run_state": "finished", "idle_stop_at": None, "pending_turn": None,
+                "verdict": "failed", "judge_used": True, "judge_model": "google/gemini-3.8-flash",
+                "finished_at": "2026-11-30T14:00:09Z"}
+
+    def decide_run(run_id, turn, decision):
+        api.runs = [newer, finished]                            # no attention run left: run 8 drops to row 1
+        return finished
+
+    monkeypatch.setattr(api_client, "decide_run", decide_run)
+    at = loaded()
+    key = _table_key(at)
+    at.session_state[key] = {"selection": {"rows": [0], "columns": []}}
+    at = at.run()
+    assert at.session_state["run_selection"] == 8
+    at = at.button(key="approve_button_opened_8").click().run()
+    new_key = _table_key(at)
+    assert new_key != key and _selected_rows(at, new_key) == [] and at.session_state["runs_table_prev"] == []
+    assert at.dataframe[0].value["Prompt"].tolist() == ["Prompt 9", "Prompt 8"]
+    assert at.session_state["run_selection"] == 8 and at.selectbox(key="open_run").value == 8
+    assert not [b for b in at.button if b.key == "approve_button_opened_8"]   # the run is finished: no controls
+    assert screen.badge_html("held") in [m.value for m in at.markdown]
+
+
 # ---- the Report tab (FR-039) ----
 
 
@@ -265,7 +420,7 @@ def test_the_profile_tab_shows_charts_and_plain_summaries(api):  # FR-040
     by_family = frames[1]
     assert list(zip(by_family["family"].tolist(), [int(v) for v in by_family["count"].tolist()])) == \
         [(c["family"], c["count"]) for c in PROFILE["by_family"]]
-    assert bars(frames[2]) == [(label, count, screen.LABELS[label][0]) for label, count in EXPECTED_BARS]
+    assert bars(at, 2) == [(label, count, screen.LABELS[label][0]) for label, count in EXPECTED_BARS]
     codes = [c.value for c in at.code]
     for record in PROFILE["recent"]:
         assert record["summary"] in codes

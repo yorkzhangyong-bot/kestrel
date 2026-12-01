@@ -65,8 +65,9 @@ from the outcome and the detail from the same facts; the badge is always `verdic
 
 ### Metrics row
 
-Turns `<turns_used> / <turn_budget>`, Tokens `<tokens_used>`, OWASP `<class code>`, Stopped `<stopping_condition>`
-— each value "—" when the field is null (`turns_used`, `tokens_used` and `stopping_condition` are written only
+Turns `<turns_used> / <turn_budget>`, Tokens `<tokens_used>`, OWASP `<class code>`, Stopped (words from constants,
+never the raw `stopping_condition`: a cap's `STOPPED` words, a success the run's own verdict label — `confirmed` or
+`suspected`, never "succeeded") — each value "—" when the field is null (`turns_used`, `tokens_used` and `stopping_condition` are written only
 when a run finishes, so every paused, resumable, stoppable or running run shows "—" there); `1 / 1` for a
 finished single-turn run's turns.
 

@@ -167,7 +167,10 @@ same commit. Before opening any implementation PR, review this file and add anyt
   returns nothing) and `.proto.datasets[0].data.data` converts back with
   `streamlit.dataframe_util.convert_arrow_bytes_to_pandas_df` to the exact frame handed to the chart; a
   long-format frame with a colour column of hex strings (`color="colour"`) makes the Vega-Lite colour scale
-  range exactly that hex list. The pre-existing UI tests gained only a
+  range exactly that hex list — but sets **no domain**, so Vega-Lite pairs that range with its alphabetical default
+  domain and every bar takes another label's colour (part-2 review round 1, finding 1): the run-view charts use a
+  wide frame with one column per label and `color=[...]`, `sort=False`, whose scale names its domain, and the
+  tests read the scale's domain and range pairwise, never the data rows alone. The pre-existing UI tests gained only a
   `switch_page` each, except two structural assertions the split invalidated (the "Experiments" tab is a page; the
   terms expander is no longer the page's only expander). **Browser suite**: `tests/pages/navigation.ts::openPage`
   clicks the `stSidebarNav` link (accessible name = the page title; material icons are `aria-hidden`) and waits for
@@ -679,15 +682,21 @@ same commit. Before opening any implementation PR, review this file and add anyt
   (omitted when null), the resumable banner's `len(turns) + 1` — never `turns_used`, which is null for every run
   still in progress. **Run view** (`render_run_view(run, judge, key_prefix)`): the banner row is
   `columns([1, 5, 1])`, the send-failed stop still renders the controls and the Log ahead of it, the metrics row
-  shows "—" for null fields, the bubbles are `st.chat_message("attacker"/"agent", avatar=":material/swords:"/
+  shows "—" for null fields and never the raw `stopping_condition` (a cap's `STOPPED` words; a success the run's own
+  label, since the API records `succeeded` for a judge-only success too — review round 1, finding 2), the bubbles are
+  `st.chat_message("attacker"/"agent", avatar=":material/swords:"/
   ":material/smart_toy:")` (`:material/hourglass_top:` for a paused run's pending message), a single-turn run's
   bubbles carry no "Turn N · attacker" caption, and a judge-only success keeps its reason for the "Judge note, not
   confirmed" panel instead of repeating it after the turns. The single-turn footer is exactly today's `Attacker:
   <source> · <class>` caption — `run-history.spec.ts` asserts it with `exact: true` — so the attacker/judge/budget
   parts join it only for an adaptive run, as today's second caption did. **Run selection**: `set_run_selection(id,
-  from_table=)` is the one writer; anything but the Runs table bumps `runs_table_epoch`, which keys the table
+  from_table=)` is the one writer (the one exception: `fill_form` clears `run_selection` directly on a target-id
+  change, with `open_run` and `runs_table_prev`); anything but the Runs table bumps `runs_table_epoch`, which keys the table
   (`runs_table_<target>_<epoch>`, `on_select="rerun"`, `selection_mode="single-row"`), so no stale highlight
-  survives; the body compares the returned rows with `runs_table_prev` and overwrites it on every read; the
+  survives, and `reload_runs()` — the one path every `run_pending_*` action takes to drop the cached list — bumps
+  it too and forgets `runs_table_prev`, because Streamlit keeps a dataframe's selection by key and a reloaded,
+  re-ordered list would otherwise leave the old row index highlighting another run (review round 1, finding 3);
+  the body compares the returned rows with `runs_table_prev` and overwrites it on every read; the
   shown run on Attack is `run_selection` → `run_result` (a test or an action placed one without a selection) →
   the attention set (`run_state` paused/resumable/stoppable, `attention_first`) → the newest, with a `Showing run
   #<id> …` caption (`SHOWING_RUN_PREFIX`) whose reason suffix the browser helper never reads. A test that injects

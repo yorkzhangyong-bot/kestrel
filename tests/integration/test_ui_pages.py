@@ -2,6 +2,7 @@
 stubbed (016/FR-004 to 016/FR-015, 016/FR-017, 016/FR-045, 016/FR-055). Every assertion is on a key, an element
 type, a count or the data the stubs supplied — never a sentence or a heading."""
 import ast
+import json
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -110,6 +111,22 @@ def top_level(at: AppTest) -> list:
 
 def columns_of(node) -> list:
     return [child for child in node.children.values() if child.type == "column"]
+
+
+def walk(node):
+    for child in getattr(node, "children", {}).values():
+        yield child
+        yield from walk(child)
+
+
+def decision_row(at: AppTest, approve_key: str) -> list:
+    """The columns of the row that holds the Approve button: the caption column, then the three buttons."""
+    for node in walk(at.main):
+        if node.type == "flex_container":
+            columns = columns_of(node)
+            if len(columns) == 4 and any(b.key == approve_key for column in columns for b in column.get("button")):
+                return columns   # the decision row itself, never an outer block that merely contains it
+    raise AssertionError("no decision row")
 
 
 # ---- navigation and the sidebar (FR-005, FR-006, FR-007) ----
@@ -350,10 +367,13 @@ def test_a_paused_run_shows_its_pending_turn_and_message(api):  # FR-010 (row 57
     at.session_state["run_result"] = paused
     at = at.run()
     assert "<drafted message>" in [c.value for c in at.code]
-    assert any(re.search(r"\b3\b", c.value) for c in at.main.caption)   # the pending turn's number
     assert any("2026-12-01" in c.value for c in at.main.caption)        # the idle deadline
     keys = {b.key for b in at.button if b.key}
     assert {"approve_button_result_9", "run_to_end_button_result_9", "decide_stop_button_result_9"} <= keys
+    # The decision caption names the pending turn inside the decision row itself (the row that holds the three
+    # buttons), not only somewhere on the page: the pending bubble's caption carries the number too.
+    row = decision_row(at, "approve_button_result_9")
+    assert any(re.search(r"\b3\b", c.value) for c in row[0].get("caption"))
 
 
 def test_the_profile_tab_shows_its_states_counts_and_summaries(api):  # FR-014 (row 75)
@@ -373,10 +393,15 @@ def test_the_profile_tab_shows_its_states_counts_and_summaries(api):  # FR-014 (
     # the by-verdict chart the runs list's labels (one held run here); the summaries stay plain code.
     frames = [convert_arrow_bytes_to_pandas_df(chart.proto.datasets[0].data.data)
               for chart in at.get("vega_lite_chart")]
-    by_family, by_verdict = frames[-2], frames[-1]
+    by_family = frames[-2]
     assert list(zip(by_family["family"].tolist(), [int(v) for v in by_family["count"].tolist()])) == \
         [(count["family"], count["count"]) for count in PROFILE["by_family"]]
-    assert list(zip(by_verdict["label"].tolist(), [int(v) for v in by_verdict["count"].tolist()])) == [("held", 1)]
+    # The by-verdict chart is a wide frame (one column per label present, the count on the diagonal) whose colour
+    # scale names the labels explicitly (review round 1, finding 1): one held run here.
+    by_verdict = json.loads(at.get("vega_lite_chart")[-1].proto.spec)["encoding"]
+    assert by_verdict["color"] == {"value": screen.LABELS["held"][0]}   # one series: a constant colour
+    assert [column for column in frames[-1].columns if column != "index -- streamlit-generated"] == ["held"]
+    assert [int(v) for v in frames[-1]["held"].tolist()] == [1]
     assert [r["summary"] for r in PROFILE["recent"]] == [c.value for c in at.code if c.value == "held once"]
 
 
