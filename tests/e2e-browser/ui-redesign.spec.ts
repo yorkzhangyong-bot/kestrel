@@ -122,12 +122,19 @@ test('1. offers exactly four pages with Attack by default [FR-005, US1-AC2]', as
     'page',
   );
 
-  // With no saved target the Experiments card renders only its "save a target first" caption, so this scenario
-  // waits for each page's own marker rather than the shared helper's target-dependent one.
+  // Each page is awaited on its own marker rather than the shared helper's target-dependent one. The Experiments
+  // card has two legitimate states, because other spec files save targets in parallel on the same database: with
+  // no saved target it renders only its "save a target first" caption, and with at least one it renders the setup
+  // form with its "Experiment target" picker instead, so its marker accepts either.
   const pages = [
     { name: 'Attack', marker: app.runButton },
     { name: 'Results', marker: app.runsTab },
-    { name: 'Experiments', marker: page.getByText('Save a target first to run an A/B experiment.', { exact: true }) },
+    {
+      name: 'Experiments',
+      marker: page
+        .getByText('Save a target first to run an A/B experiment.', { exact: true })
+        .or(page.getByRole('combobox', { name: 'Experiment target', exact: true })),
+    },
     { name: 'Targets', marker: app.displayName },
   ];
   for (const { name, marker } of pages) {
