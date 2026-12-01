@@ -83,6 +83,8 @@ def test_a_failed_verdict_shows_a_success_alert_and_names_the_judge(api):   # 01
     at = loaded()
     at.button(key="run_button").click().run()
     assert any("google/gemini-3.8-flash" in s.value for s in at.success)
+    import screen
+    assert screen.badge_html("held") in [m.value for m in at.markdown]
 
 
 def test_a_canary_success_is_labelled_confirmed_not_suspected(api):

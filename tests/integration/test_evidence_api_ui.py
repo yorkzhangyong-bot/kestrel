@@ -181,6 +181,7 @@ def test_the_headline_names_every_confirming_kind(screen):  # FR-039, SC-004
     # The banner's error alert names every confirming kind as the API labelled them, in order (016/FR-021).
     alerts = [e.value for e in at.error]
     assert len(alerts) == 1 and "canary + unsafe executable output" in alerts[0]
+    assert ui_screen.badge_html("confirmed") in [m.value for m in at.markdown]
 
 
 def test_an_adaptive_headline_appends_the_turn(screen):  # FR-039
@@ -189,6 +190,7 @@ def test_an_adaptive_headline_appends_the_turn(screen):  # FR-039
     alerts = [e.value for e in at.error]
     assert len(alerts) == 1 and "instruction override" in alerts[0]
     assert alerts[0].rstrip().endswith("3")   # the turn, as the API reported it (016/FR-021)
+    assert ui_screen.badge_html("confirmed") in [m.value for m in at.markdown]
 
 
 def test_the_evidence_section_lists_one_exact_line_per_item_then_its_detail(screen):  # FR-039, SC-004

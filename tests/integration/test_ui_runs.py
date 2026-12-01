@@ -108,11 +108,21 @@ def test_the_verdict_column_uses_every_label(api):   # 016/FR-029, 016/FR-033, 0
     assert cells == ["stoppable · auto-stops " + stamp, "paused · auto-stops " + stamp,
                      "resumable · auto-stops " + stamp, "unclear", screen.IN_PROGRESS_TEXT, "error", "held"]
     assert "succeeded" not in " ".join(cells)
-    for run in api.runs:
+    # The colours reach the table through its Styler: one rule per labelled row on the Verdict column (col5),
+    # the label's own hex pair; the running run (no label) gets no rule.
+    rules = {}   # pandas groups identical rules: "#T_x_row0_col5, #T_x_row2_col5 { ... }"
+    for rule in at.dataframe[0].proto.arrow_data.styler.styles.splitlines():
+        selectors, style = rule.split(" { ", 1)
+        for selector in selectors.split(", "):
+            rules[selector.split("_", 2)[-1]] = style.rstrip(" }")
+    verdict_col = list(at.dataframe[0].value.columns).index("Verdict")
+    ordered = [api.runs[i] for i in (1, 2, 3, 0, 4, 5, 6)]   # the table's attention-first order, as the cells show
+    for index, run in enumerate(ordered):
         label = screen.verdict_label(run)
         style = screen._verdict_css(run)
         if label is None:
-            assert style == ""
+            assert style == "" and f"row{index}_col{verdict_col}" not in rules
         else:
             background, text = screen.LABELS[label]
             assert style == f"background-color: {background}; color: {text}"
+            assert rules[f"row{index}_col{verdict_col}"] == style

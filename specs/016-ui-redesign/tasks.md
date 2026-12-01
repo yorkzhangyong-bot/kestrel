@@ -503,8 +503,9 @@ opens the run beneath; Report and Profile render.
       `failure_message`), `tests/integration/test_ui_replay.py::
       test_a_replay_run_whose_own_send_failed_still_shows_outcome_comparison_and_source_link` (its `assert
       at.error` becomes: one `st.warning` — the inconclusive outcome's alert — whose value contains the stub's
-      failure message, and the badge equals `error`), `tests/integration/test_ui_adaptive.py` and
-      `test_ui_runs_adaptive.py` (the code blocks are found inside `chat_message` blocks),
+      failure message, and the badge equals `error`); `tests/integration/test_ui_adaptive.py` and
+      `test_ui_runs_adaptive.py` keep their page-wide code-block checks unchanged (the bubbles' code blocks are
+      still found page-wide, so nothing was re-pointed there),
       `tests/unit/test_ui_approve_node.py::test_a_paused_run_shows_the_pending_message_and_three_controls` (the
       pending message is the last bubble's code body), `tests/integration/test_ui_experience.py::
       test_the_profile_shows_counts_and_recent_summaries` (the family count is read from the by-family chart
@@ -548,8 +549,9 @@ opens the run beneath; Report and Profile render.
       code')`; a new `bubbles = page.getByTestId('stChatMessage')`, `attackerBubbles` (bubbles whose
       `stChatMessageAvatarCustom` icon text is `swords`) and `agentBubbles` (icon text `smart_toy`);
       `turnCaptions` unchanged (the adaptive attacker caption keeps today's wording; a single-turn run has no turn
-      caption); `agentCaptions` removed in favour of `agentBubbles`; a new `bannerRow` = the first
-      `stHorizontalBlock` that contains an `stAlert`, `bannerBadge = bannerRow.locator('.kbadge')` (one element —
+      caption); `agentCaptions` removed in favour of `agentBubbles`; a new `bannerRow` = the **last**
+      `stHorizontalBlock` that contains an `stAlert` (the Attack page's outer two-column block contains it too
+      and comes first in document order), `bannerBadge = bannerRow.locator('.kbadge')` (one element —
       a run view has at least two `.kbadge` elements, the banner's and the agent bubble's, so a page-wide
       `.kbadge` locator hits Playwright's strict mode; every banner check, positive and negative, uses
       `bannerBadge`) and `bannerAlert = bannerRow.getByTestId('stAlert').first()`, with `alertKind(kind)` =

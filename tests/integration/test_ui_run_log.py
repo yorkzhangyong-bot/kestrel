@@ -110,6 +110,8 @@ def test_a_send_failed_run_shows_its_failure_and_its_log(api):  # FR-012
                   "failure_message": "The endpoint answered with an error.", "reply_text": None}
     at = opened(api)
     assert any("The endpoint answered with an error." in e.value for e in at.error)   # the banner's detail (016/FR-021)
+    import screen
+    assert screen.badge_html("error") in [m.value for m in at.markdown]
     assert len(log_expander(at).dataframe[0].value) == len(LINES)
 
 

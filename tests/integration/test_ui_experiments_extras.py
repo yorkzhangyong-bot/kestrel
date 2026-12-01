@@ -147,3 +147,14 @@ def test_the_arm_chart_and_past_experiments_follow_the_api(api):  # FR-057
     at = on_experiments()
     assert [d.value for d in at.dataframe] == []
     assert screen.NO_EXPERIMENTS_CAPTION in [c.value for c in at.caption]
+
+
+def test_a_failed_experiments_list_shows_its_error(api, monkeypatch):  # FR-057
+    def failing_list():
+        raise api_client.ApiError(500, {"error": {"code": "boom", "field": None, "message": "experiments failed"}})
+
+    monkeypatch.setattr(api_client, "list_experiments", failing_list)
+    at = on_experiments()
+    assert "experiments failed" in [e.value for e in at.error]
+    assert [d.value for d in at.dataframe] == []
+    assert screen.NO_EXPERIMENTS_CAPTION not in [c.value for c in at.caption]
