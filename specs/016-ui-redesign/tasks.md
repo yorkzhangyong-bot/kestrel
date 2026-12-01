@@ -531,7 +531,7 @@ opens the run beneath; Report and Profile render.
 
 ## Phase 12: Part-2 end-to-end and browser suite
 
-- [ ] T046 [P] Write `tests/e2e/test_us016_pages.py` (`FEATURE = "016"`, `pytestmark = pytest.mark.e2e`) with the
+- [x] T046 [P] Write `tests/e2e/test_us016_pages.py` (`FEATURE = "016"`, `pytestmark = pytest.mark.e2e`) with the
       existing `ui`/`fill_form`/`hs_target` fixtures: on Targets fill, test the connection and save with the
       canary; on Attack run a single-turn attack and assert the run view (exactly one alert in the banner row
       whose kind matches the badge's label per the contract table; the badge markdown is one of the eight labels
@@ -540,7 +540,7 @@ opens the run beneath; Report and Profile render.
       Results the five metrics, ten tiles in the heat-map markdown, the Runs table listing the run, and selecting
       its row renders the run view beneath; `assert_no_secret_in_logs()` (016/FR-049). The live target's
       guardrail failure is checked against an untouched pre-existing e2e before it is read as this feature's.
-- [ ] T047 Browser suite, part 2 — locators, the helpers the layout forces, and every assertion the banner and
+- [x] T047 Browser suite, part 2 — locators, the helpers the layout forces, and every assertion the banner and
       bubble contracts move, no `expect` removed or weakened (016/FR-050, 016/SC-008).
       **Locators and helpers** in `tests/pages/KestrelApp.ts`: `codeBlocks` stays page-wide (`pre code`; the
       setup card's "Prompt text" expander is a code block, and `selectPrompt` and `prompt-choice.spec.ts:24`,
@@ -559,7 +559,10 @@ opens the run beneath; Report and Profile render.
       counts as "no id" — and waits for the caption to name a different id and for the Run button to be enabled
       — never for Run to become disabled first (a fast run finishes before Playwright samples it);
       `tests/e2e-browser/pages/EvidencePanel.ts` `headline` becomes the banner row (`bannerBadge` +
-      `bannerAlert`); `ReplayPanel.replayButton` resolves to the banner row's third column.
+      `bannerAlert`, with `alertKind`) and its `heading` the evidence expander (a `details` whose summary starts
+      with "Evidence" — the subheader is gone, FR-010; every `heading` check keeps its assertion);
+      `ReplayPanel.replayButton` resolves to the banner row's third column; `KestrelApp.expectJudgedBanner(model)`
+      and `expectNoJudgeBanner()` are the one home of the judged-run replacement the six judged blocks share.
       **Replacement principle** for every line below: a banner check becomes the exact badge label
       (`bannerBadge` `toHaveText('<label>')`) plus the alert kind (`alertKind('Error' | 'Warning' | 'Success' |
       'Info')` visible) plus the API-supplied data contained in the alert — one anchored regex per banner over

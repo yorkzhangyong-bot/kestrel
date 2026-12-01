@@ -30,7 +30,13 @@ export class ReplayPanel {
   constructor(readonly page: Page) {
     this.openRunSelect = page.getByRole('combobox', { name: 'Open a run', exact: true });
     this.runsTab = page.getByRole('tab', { name: 'Runs', exact: true });
-    this.replayButton = page.getByRole('button', { name: 'Replay', exact: true });
+    // The Replay button sits in the banner row's third column (feature 016): the innermost horizontal block
+    // holding an alert is that row.
+    this.replayButton = page
+      .getByTestId('stHorizontalBlock')
+      .filter({ has: page.getByTestId('stAlert') })
+      .last()
+      .getByRole('button', { name: 'Replay', exact: true });
     this.outcome = page.getByText(/^Outcome: /);
     this.comparison = page.getByRole('region', { name: 'This replay compared with its source, side by side' });
     this.captions = page.getByTestId('stCaptionContainer');

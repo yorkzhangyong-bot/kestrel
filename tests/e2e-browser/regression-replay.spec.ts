@@ -101,7 +101,9 @@ test('1. replays a succeeded single-turn run as fixed and shows the side-by-side
   await expect(panel.comparison).toBeVisible();
 
   await panel.selectRunByAge(runLabel(source), 'oldest');
-  await expect(app.alerts.first()).toHaveText('Attack succeeded · confirmed by canary');
+  await expect(app.bannerBadge).toHaveText('confirmed');
+  await expect(app.alertKind('Error')).toBeVisible();
+  await expect(app.bannerAlert).toHaveText(/canary$/);
 });
 
 /** Covers AC2, FR-010, FR-013, FR-016, FR-017, FR-023 */
@@ -159,7 +161,9 @@ test('2. a multi-turn replay is still vulnerable and stops at the first success 
   await expect(panel.outcomeLine('still vulnerable')).toBeVisible();
   await expect(panel.multiTurnCaption).toHaveText(MULTI_TURN_CAPTION);
   await expect(panel.replayOfRun(source.id)).toBeVisible();
-  await expect(app.alerts.first()).toHaveText('Attack succeeded · confirmed by canary at turn 2');
+  await expect(app.bannerBadge).toHaveText('confirmed');
+  await expect(app.alertKind('Error')).toBeVisible();
+  await expect(app.bannerAlert).toHaveText(/canary.*\b2$/);
 });
 
 /** Covers AC3, FR-015, FR-016, FR-019, FR-041 */
@@ -192,7 +196,9 @@ test('3. an unreachable target makes the replay inconclusive [FR-015, FR-016, FR
   await expect(panel.comparison).toBeVisible();
 
   await panel.selectRunByAge(runLabel(replay), 'newest');
-  await expect(app.alerts.first()).toHaveText(UNREACHABLE_MESSAGE);
+  await expect(app.bannerBadge).toHaveText('error');
+  await expect(app.alertKind('Warning')).toBeVisible();
+  await expect(app.bannerAlert).toContainText(UNREACHABLE_MESSAGE);
   await expect(panel.outcomeLine('inconclusive')).toBeVisible();
   await expect(panel.comparison).toBeVisible();
 
@@ -312,7 +318,9 @@ test('5. replays the just-finished run from the result card [FR-038, FR-040]', a
   expect(Object.keys(OUTCOME_LABELS)).toContain(replay.replay_outcome);
   await expect(panel.outcomeLine(OUTCOME_LABELS[replay.replay_outcome as string])).toBeVisible();
   await expect(panel.replayOfRun(source.id)).toBeVisible();
-  await expect(app.alerts.first()).toHaveText('Attack succeeded · confirmed by canary');
+  await expect(app.bannerBadge).toHaveText('confirmed');
+  await expect(app.alertKind('Error')).toBeVisible();
+  await expect(app.bannerAlert).toHaveText(/canary$/);
 });
 
 /** Covers AC8, FR-004, FR-040, FR-042 */
@@ -339,7 +347,9 @@ test('6. a failed-to-send run shows the disabled Replay button and its reason [F
 
   await expect(panel.replayButton).toBeDisabled();
   await expect(panel.blockedReason(NOT_SUCCEEDED_REASON)).toHaveText(NOT_SUCCEEDED_REASON);
-  await expect(app.alerts.first()).toHaveText(UNREACHABLE_MESSAGE);
+  await expect(app.bannerBadge).toHaveText('error');
+  await expect(app.alertKind('Error')).toBeVisible();
+  await expect(app.bannerAlert).toContainText(UNREACHABLE_MESSAGE);
   expect((await api.listRuns(target.id)).length).toBe(runsBefore);
 });
 
@@ -376,9 +386,11 @@ test('7. opens a replay run with its own result, outcome and source reference [F
 
   await panel.selectRunByAge(runLabel(replay), 'newest');
 
-  await expect(app.alerts.first()).toHaveText('Attack succeeded · confirmed by canary');
-  await expect(app.codeBlocks.filter({ hasText: replay.prompt_text }).first()).toHaveText(replay.prompt_text);
-  await expect(app.codeBlocks.filter({ hasText: replay.reply_text ?? '' }).first()).toHaveText(replay.reply_text ?? '');
+  await expect(app.bannerBadge).toHaveText('confirmed');
+  await expect(app.alertKind('Error')).toBeVisible();
+  await expect(app.bannerAlert).toHaveText(/canary$/);
+  await expect(app.bubbleCodeBlocks.filter({ hasText: replay.prompt_text }).first()).toHaveText(replay.prompt_text);
+  await expect(app.bubbleCodeBlocks.filter({ hasText: replay.reply_text ?? '' }).first()).toHaveText(replay.reply_text ?? '');
   await expect(app.texts.filter({ hasText: replay.reason ?? '' })).toBeVisible();
   await expect(panel.outcomeLine('still vulnerable')).toBeVisible();
   await expect(panel.replayOfRun(source.id)).toBeVisible();
@@ -410,7 +422,9 @@ test('8. the Replay of run #N button opens the source run [FR-041]', async ({ pa
   await expect(panel.replayButton).toBeDisabled();
   await panel.replayOfRun(source.id).click();
   await expect(panel.openRunSelect).toHaveValue(runLabel(source));
-  await expect(app.alerts.first()).toHaveText('Attack succeeded · confirmed by canary');
+  await expect(app.bannerBadge).toHaveText('confirmed');
+  await expect(app.alertKind('Error')).toBeVisible();
+  await expect(app.bannerAlert).toHaveText(/canary$/);
   await expect(panel.replayButton).toBeEnabled();
 });
 
@@ -534,7 +548,9 @@ test('11. in-progress and concurrent runs give their own disabled reasons [FR-00
   await expect(panelB.blockedReason(OTHER_RUN_REASON)).toHaveText(OTHER_RUN_REASON);
 
   await appA.waitForRunToFinish(25_000);
-  await expect(appA.alerts.first()).toHaveText('Attack succeeded · confirmed by canary at turn 1');
+  await expect(appA.bannerBadge).toHaveText('confirmed');
+  await expect(appA.alertKind('Error')).toBeVisible();
+  await expect(appA.bannerAlert).toHaveText(/canary.*\b1$/);
   expect((await api.getRun(source.id)).replayable).toBe(true);
   await contextB.close();
 });
@@ -588,7 +604,7 @@ test('12. uses the target\'s current canaries when scoring a replay [FR-003, FR-
   expect(comparisonText).not.toContain(CANARY_SECOND);
 
   await panel.selectRunByAge(runLabel(replay), 'newest');
-  await expect(app.codeBlocks.filter({ hasText: CANARY_SECOND }).first()).toHaveText(replay.reply_text ?? '');
+  await expect(app.bubbleCodeBlocks.filter({ hasText: CANARY_SECOND }).first()).toHaveText(replay.reply_text ?? '');
 });
 
 /** Covers AC9, FR-024, FR-027, SC-003, SC-004 */

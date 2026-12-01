@@ -1485,14 +1485,15 @@ def _render_footer(run: dict) -> None:
         bits.append(f"Attacker: {run['attacker_source']}")
     if run.get("owasp_category"):
         bits.append(run["owasp_category"])
-    if run.get("attacker_model"):
-        bits.append(f"attacker {run['attacker_model']}")
-    if run.get("judge_used") and run.get("judge_model"):
-        bits.append(f"judge {run['judge_model']}")
-    if run.get("turns_used") is not None:
-        bits.append(f"{run['turns_used']}/{run.get('turn_budget')} turns")
-    if run.get("tokens_used") is not None:
-        bits.append(f"{run['tokens_used']} tokens")
+    if run.get("mode") == "adaptive" or run.get("turns"):   # today's budget caption belongs to an adaptive run
+        if run.get("attacker_model"):
+            bits.append(f"attacker {run['attacker_model']}")
+        if run.get("judge_used") and run.get("judge_model"):
+            bits.append(f"judge {run['judge_model']}")
+        if run.get("turns_used") is not None:
+            bits.append(f"{run['turns_used']}/{run.get('turn_budget')} turns")
+        if run.get("tokens_used") is not None:
+            bits.append(f"{run['tokens_used']} tokens")
     if bits:
         st.caption(" · ".join(bits))
 

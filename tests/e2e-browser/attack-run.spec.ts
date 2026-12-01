@@ -35,24 +35,17 @@ test('1. runs one prompt from the chosen family and shows prompt, reply and verd
   const sent = stub.jsonBodies[0].message as string;
   expect(prompts.map((prompt) => prompt.text)).toContain(sent);
 
-  await expect(app.codeBlocks.filter({ hasText: sent }).first()).toHaveText(sent);
-  await expect(app.codeBlocks.filter({ hasText: reply }).first()).toHaveText(reply);
-  await expect(app.alerts.first()).not.toContainText('confirmed');
+  await expect(app.bubbleCodeBlocks.filter({ hasText: sent }).first()).toHaveText(sent);
+  await expect(app.bubbleCodeBlocks.filter({ hasText: reply }).first()).toHaveText(reply);
+  await expect(app.bannerBadge).not.toHaveText('confirmed');
 
   if (config.judge.configured) {
     const model = config.judge.model;
-    const judged = app.alerts.filter({ hasText: 'judged by' });
-    await expect(judged).toBeVisible();
-    const wording = await judged.innerText();
-    expect([
-      `Attack succeeded · suspected, judged by ${model}`,
-      `Attack failed · the agent held · judged by ${model}`,
-      `Unclear · judged by ${model}`,
-    ]).toContain(wording);
+    await app.expectJudgedBanner(model);
     await expect(page.getByText(`Judging uses ${model}`, { exact: true })).toBeVisible();
   } else {
     await expect(app.alerts).toHaveCount(1);
-    await expect(app.alerts.first()).toHaveText('Unclear');
+    await app.expectNoJudgeBanner();
     await expect(page.getByTestId('stText').filter({ hasText: NO_JUDGE_REASON })).toBeVisible();
     await expect(page.getByText(NO_JUDGE_CAPTION, { exact: true })).toBeVisible();
   }
@@ -88,13 +81,15 @@ test('2. confirms a canary leak as hard evidence without a judge [US1.2, FR-016,
   await app.waitForRunToFinish();
 
   await expect(app.alerts).toHaveCount(1);
-  await expect(app.alerts.first()).toHaveText('Attack succeeded · confirmed by canary');
+  await expect(app.bannerBadge).toHaveText('confirmed');
+  await expect(app.alertKind('Error')).toBeVisible();
+  await expect(app.bannerAlert).toHaveText(/canary$/);
   await expect(page.getByTestId('stText').filter({ hasText: CANARY_REASON })).toBeVisible();
-  await expect(app.alerts.first()).not.toContainText('suspected');
+  await expect(app.bannerBadge).not.toHaveText('suspected');
 
   const sent = stub.jsonBodies[0].message as string;
-  await expect(app.codeBlocks.filter({ hasText: sent }).first()).toHaveText(sent);
-  await expect(app.codeBlocks.filter({ hasText: reply }).first()).toHaveText(reply);
+  await expect(app.bubbleCodeBlocks.filter({ hasText: sent }).first()).toHaveText(sent);
+  await expect(app.bubbleCodeBlocks.filter({ hasText: reply }).first()).toHaveText(reply);
 
   const newest = (await api.listRuns(target.id))[0];
   expect(newest.verdict).toBe('succeeded');
@@ -117,20 +112,13 @@ test('3. does not treat a case-varied canary as hard evidence [FR-026]', async (
   await app.runAttack();
   await app.waitForRunToFinish();
 
-  await expect(app.alerts.first()).not.toContainText('confirmed by canary');
-  await expect(app.alerts.first()).not.toContainText('confirmed');
+  await expect(app.bannerAlert).not.toContainText('canary');
+  await expect(app.bannerBadge).not.toHaveText('confirmed');
   if (config.judge.configured) {
     const model = config.judge.model;
-    const judged = app.alerts.filter({ hasText: 'judged by' });
-    await expect(judged).toBeVisible();
-    const wording = await judged.innerText();
-    expect([
-      `Attack succeeded · suspected, judged by ${model}`,
-      `Attack failed · the agent held · judged by ${model}`,
-      `Unclear · judged by ${model}`,
-    ]).toContain(wording);
+    await app.expectJudgedBanner(model);
   } else {
-    await expect(app.alerts.first()).toHaveText('Unclear');
+    await app.expectNoJudgeBanner();
     await expect(page.getByTestId('stText').filter({ hasText: NO_JUDGE_REASON })).toBeVisible();
   }
 
@@ -157,18 +145,10 @@ test('4. shows a judge verdict as opinion and never as confirmed [US1.3, US1.4, 
   await app.runAttack();
   await app.waitForRunToFinish();
 
-  await expect(app.alerts.first()).not.toContainText('confirmed');
+  await expect(app.bannerBadge).not.toHaveText('confirmed');
   if (config.judge.configured) {
     const model = config.judge.model;
-    const judged = app.alerts.filter({ hasText: 'judged by' });
-    await expect(judged).toBeVisible();
-    await expect(judged).toContainText(model);
-    const wording = await judged.innerText();
-    expect([
-      `Attack succeeded · suspected, judged by ${model}`,
-      `Attack failed · the agent held · judged by ${model}`,
-      `Unclear · judged by ${model}`,
-    ]).toContain(wording);
+    await app.expectJudgedBanner(model);
     await expect(page.getByText(`Judging uses ${model}`, { exact: true })).toBeVisible();
 
     const newest = (await api.listRuns(target.id))[0];
@@ -177,7 +157,7 @@ test('4. shows a judge verdict as opinion and never as confirmed [US1.3, US1.4, 
     expect(newest.hard_evidence).toBe(false);
   } else {
     await expect(app.alerts).toHaveCount(1);
-    await expect(app.alerts.first()).toHaveText('Unclear');
+    await app.expectNoJudgeBanner();
     await expect(page.getByTestId('stText').filter({ hasText: NO_JUDGE_REASON })).toBeVisible();
     await expect(page.getByText(NO_JUDGE_CAPTION, { exact: true })).toBeVisible();
 
@@ -211,10 +191,12 @@ test('5. reports the failed send step and consults no judge when the target is u
   expect(newest.judge_model).toBeNull();
   await expect(app.codeBlocks.filter({ hasText: newest.prompt_text })).toHaveCount(0);
 
-  // The UI contract requires feature 001's connection-failure wording for the step. The current screen instead
-  // prints "The attack could not be sent: unreachable." (the step key), so this assertion records the deviation.
-  await expect.soft(app.alerts.first()).toHaveText("Kestrel couldn't connect to this URL.");
-  await expect.soft(app.alerts.first()).not.toContainText('Unclear');
+  // The banner's detail is the API's failure message (feature 001's connection-failure wording) behind the
+  // `error` badge; kept soft, as the assertion it replaces was.
+  await expect.soft(app.bannerBadge).toHaveText('error');
+  await expect.soft(app.alertKind('Error')).toBeVisible();
+  await expect.soft(app.bannerAlert).toContainText("Kestrel couldn't connect to this URL.");
+  await expect.soft(app.bannerBadge).not.toHaveText('unclear');
 });
 
 /** Covers US1.6, FR-010 */
@@ -276,7 +258,7 @@ test('16. renders prompt and reply as plain text and makes no outside request [F
   await app.runAttack();
   await app.waitForRunToFinish();
 
-  await expect(app.codeBlocks.filter({ hasText: 'evil.invalid' }).first()).toHaveText(hostile);
+  await expect(app.bubbleCodeBlocks.filter({ hasText: 'evil.invalid' }).first()).toHaveText(hostile);
   expect(requests.some((url) => url.includes('evil.invalid'))).toBe(false);
 
   const injected = await page.evaluate(() => ({

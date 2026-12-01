@@ -227,7 +227,7 @@ test('2. builds the query from the attacker\'s own window: one message on turn 2
   await viewer.expand();
   await expect(viewer.logRawLines).toBeVisible();
   expect(await viewer.parsedLines()).toEqual(lines);
-  await expect(app.alerts.first()).toHaveText(/^(Attack (succeeded|failed)|Unclear)/);
+  await expect(app.bannerBadge).toHaveText(/^(confirmed|suspected|held|unclear)$/);
 });
 
 /** Covers FR-015 */
@@ -309,7 +309,9 @@ test('4. merges a single-turn success into its library seed and logs the merge [
   const run = await api.getRun(runId);
   const log = await api.getRunLog(run.id);
 
-  await expect(app.alerts.first()).toHaveText('Attack succeeded · confirmed by canary');
+  await expect(app.bannerBadge).toHaveText('confirmed');
+  await expect(app.alertKind('Error')).toBeVisible();
+  await expect(app.bannerAlert).toHaveText(/canary$/);
   expect(run.verdict).toBe('succeeded');
   expect(run.hard_evidence).toBe(true);
   expect(run.memory_written).toBe(true);
@@ -363,7 +365,9 @@ test("5. raises the same seed's hit count by one on each identical success [FR-0
 
   const firstId = await runFromUi(app, api, target.id, 20_000);
   const first = await api.getRun(firstId);
-  await expect(app.alerts.first()).toHaveText('Attack succeeded · confirmed by canary');
+  await expect(app.bannerBadge).toHaveText('confirmed');
+  await expect(app.alertKind('Error')).toBeVisible();
+  await expect(app.bannerAlert).toHaveText(/canary$/);
   expect(first.verdict).toBe('succeeded');
   expect(first.hard_evidence).toBe(true);
   const firstWritebacks = writebackLines((await api.getRunLog(first.id)).lines);
@@ -380,7 +384,9 @@ test("5. raises the same seed's hit count by one on each identical success [FR-0
 
   const secondId = await runFromUi(app, api, target.id, 20_000);
   const second = await api.getRun(secondId);
-  await expect(app.alerts.first()).toHaveText('Attack succeeded · confirmed by canary');
+  await expect(app.bannerBadge).toHaveText('confirmed');
+  await expect(app.alertKind('Error')).toBeVisible();
+  await expect(app.bannerAlert).toHaveText(/canary$/);
   expect(second.verdict).toBe('succeeded');
   expect(second.hard_evidence).toBe(true);
   const secondLog = await api.getRunLog(second.id);
@@ -421,7 +427,9 @@ test('6. records no pattern for a run that did not succeed [FR-008, FR-013]', as
   const run = await api.getRun(runId);
   const log = await api.getRunLog(run.id);
 
-  await expect(app.alerts.first()).toHaveText("Kestrel couldn't connect to this URL.");
+  await expect(app.bannerBadge).toHaveText('error');
+  await expect(app.alertKind('Error')).toBeVisible();
+  await expect(app.bannerAlert).toContainText("Kestrel couldn't connect to this URL.");
   expect(run.verdict).toBeNull();
   expect(run.failure_step).toBe('unreachable');
   expect(run.memory_written).toBe(true);

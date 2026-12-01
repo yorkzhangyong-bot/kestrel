@@ -131,8 +131,8 @@ test('2. never shows a secret, URL, target name, message, reply or judge text in
   }
 
   // The run card itself does render the library message and the reply; the redaction check is scoped to the log.
-  await expect(app.codeBlocks.filter({ hasText: run.prompt_text }).first()).toBeVisible();
-  await expect(app.codeBlocks.filter({ hasText: run.reply_text ?? '' }).first()).toHaveText(run.reply_text ?? '');
+  await expect(app.bubbleCodeBlocks.filter({ hasText: run.prompt_text }).first()).toBeVisible();
+  await expect(app.bubbleCodeBlocks.filter({ hasText: run.reply_text ?? '' }).first()).toHaveText(run.reply_text ?? '');
 });
 
 /** Covers US3.1, FR-004, FR-012 */
@@ -163,7 +163,9 @@ test('3. shows the log of a run whose send failed [US3.1, FR-004, FR-012]', asyn
   await app.selectTarget(target);
   await app.selectRun(runLabel(run));
 
-  await expect(app.alerts.first()).toHaveText("Kestrel couldn't connect to this URL.");
+  await expect(app.bannerBadge).toHaveText('error');
+  await expect(app.alertKind('Error')).toBeVisible();
+  await expect(app.bannerAlert).toContainText("Kestrel couldn't connect to this URL.");
   // A send failure must not skip the viewer.
   await expect(viewer.logExpander).toBeVisible();
   await viewer.expand();
