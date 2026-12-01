@@ -624,16 +624,16 @@ opens the run beneath; Report and Profile render.
 
 ## Phase 13: Part-2 Polish
 
-- [ ] T048 [P] `docs/roadmap.md`: move "Streamlit UI polish for the capstone" from "Next features" to "Done"
+- [x] T048 [P] `docs/roadmap.md`: move "Streamlit UI polish for the capstone" from "Next features" to "Done"
       with a one-paragraph summary (four pages, the run view, the labels, the Results extras; shipped in the two
       pull requests) (016/FR-053). Feature 014 is already under Done — no change.
-- [ ] T049 [P] Raise `CURRENT_PART` to `2` in `tests/unit/test_control_inventory.py` so every inventory row's
+- [x] T049 [P] Raise `CURRENT_PART` to `2` in `tests/unit/test_control_inventory.py` so every inventory row's
       proof is checked; `CLAUDE.md` learned note for part 2 (the label and banner tables and their contract test,
       the HTML badge and the four-site rule, the LLM05 tile rule and its report mirror, the chart colour column,
       the run selection and the epoch-keyed table, the stable "Open a run" labels, the browser helpers and the
       `stAlertContent<Kind>` / `stChatMessageAvatarCustom` locators), reviewed before the pull request opens
       (016/SC-001).
-- [ ] T050 Rewrite `specs/016-ui-redesign/traceability.md` for the whole feature: every FR and SC with its
+- [x] T050 Rewrite `specs/016-ui-redesign/traceability.md` for the whole feature: every FR and SC with its
       tests, each id literal; the justified ids one per line (FR-003, FR-047, FR-048, FR-050, FR-051, FR-052,
       FR-053, FR-054, SC-007, SC-008).
 - [ ] T051 Gate for part 2: `uvx ruff check src ui tests`; `uv run pytest tests/unit tests/integration
