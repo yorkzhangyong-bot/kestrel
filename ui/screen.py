@@ -1080,6 +1080,12 @@ def render_run_result(run: dict | None, judge: dict, key_prefix: str = "result")
 OUTCOME_LABELS = {"fixed": "fixed", "still_vulnerable": "still vulnerable", "inconclusive": "inconclusive"}
 
 
+def _side_label(verdict: str | None, hard_evidence: bool) -> str | None:
+    """One side's Verdict cell (016/FR-023): the label of that side's run verdict with its hard-evidence flag; a
+    null verdict reads as today's "—" (the comparison carries no failure step, so no cell reads "error")."""
+    return None if verdict is None else verdict_label({"verdict": verdict, "hard_evidence": hard_evidence})
+
+
 def _comparison_cell(value) -> str:
     """One comparison-table cell as plain text (never a mix of bool/str/None in one pandas column, feature 012)."""
     if value is None:
@@ -1108,13 +1114,26 @@ def _render_replay_comparison(replay_run: dict, key_prefix: str) -> None:
               on_click=open_source_run, args=(source_id, key_prefix == "result"))
     source_col = f"Source (run #{comparison['source_run_id']})"
     replay_col = f"Replay (run #{comparison['replay_run_id']})"
-    rows = [("Verdict", comparison["source_verdict"], comparison["replay_verdict"]),
+    rows = [("Verdict", _side_label(comparison["source_verdict"], comparison["source_hard_evidence"]),
+             _side_label(comparison["replay_verdict"], comparison["replay_hard_evidence"])),
             ("Hard evidence", comparison["source_hard_evidence"], comparison["replay_hard_evidence"]),
             ("Judge model", comparison["source_judge_model"], comparison["replay_judge_model"]),
             ("Judge prompt", comparison["source_judge_prompt"], comparison["replay_judge_prompt"])]
+    # Each Turn cell follows the chat-badge rule over that side's own per-turn verdict plus that run's own
+    # evidence items at the turn (016/FR-023, owner decision): the replay's items ride its detail; the source's
+    # are fetched only when it has hard evidence at all (a source without it carries no item).
+    source_items: list[dict] = []
+    if comparison["source_hard_evidence"]:
+        try:
+            source_items = api_client.get_run(source_id).get("evidence") or []
+        except api_client.ApiError as error:
+            st.error(api_message(error))
+    replay_items = replay_run.get("evidence") or []
     for turn in comparison["turns"]:
-        replay_cell = "not sent" if not turn["sent"] else turn["replay_verdict"]
-        rows.append((f"Turn {turn['position']}", turn["source_verdict"], replay_cell))
+        source_cell = turn_label({"position": turn["position"], "judge_verdict": turn["source_verdict"]}, source_items)
+        replay_cell = ("not sent" if not turn["sent"] else
+                       turn_label({"position": turn["position"], "judge_verdict": turn["replay_verdict"]}, replay_items))
+        rows.append((f"Turn {turn['position']}", source_cell, replay_cell))
     frame = pd.DataFrame([{"": label, source_col: _comparison_cell(source_value),
                            replay_col: _comparison_cell(replay_value)}
                           for label, source_value, replay_value in rows])
@@ -1355,19 +1374,14 @@ def _evidence(run: dict) -> str:
     return f"judge · {run['judge_model']}" if run["judge_used"] else "—"
 
 
-def _suspected(run: dict) -> bool:
-    """A judge-only success: the judge said so and no deterministic evidence confirmed it (002/FR-018). The one
-    predicate behind both the Verdict cell's text and its colour, so the two cannot drift (#60)."""
-    return run.get("verdict") == "succeeded" and not run.get("hard_evidence")
-
-
 def _verdict_css(run: dict) -> str:
-    """Background for a run's verdict cell: confirmed green, suspected amber, else grey (item 4)."""
-    if _suspected(run):
-        return "background-color: #bf8700; color: #10182A"
-    if run.get("verdict") == "succeeded":
-        return "background-color: #1a7f37; color: #ffffff"
-    return "background-color: #57606a; color: #ffffff"
+    """The Verdict cell's colours: the label's own hex pair (016/FR-029), read from the same function as the
+    cell's text so the two cannot drift (#60); no style for a run with no label."""
+    label = verdict_label(run)
+    if label is None:
+        return ""
+    background, text = LABELS[label]
+    return f"background-color: {background}; color: {text}"
 
 
 def render_runs(config: dict) -> None:
@@ -1379,18 +1393,13 @@ def render_runs(config: dict) -> None:
     if not runs:
         st.caption(RUNS_NO_RUNS_CAPTION)
         return
-    # A resumable or paused run is shown distinctly from an ordinary in-progress or finished one (014/FR-054):
-    # neither has a verdict or a failure_step yet, so today's "—" would read identically to a plain in-progress
-    # run otherwise.
-    run_state_labels = {"resumable": "resumable", "paused": "paused awaiting a decision"}
-
     def _state_label(r: dict) -> str:
-        # A judge verdict always says "suspected" (002/FR-018, contracts/ui-screen.md); only deterministic
-        # evidence reads "succeeded".
-        verdict = "suspected" if _suspected(r) else r["verdict"]
-        label = (verdict or r["failure_step"] or run_state_labels.get(r.get("run_state"), "—"))
+        # The one label vocabulary (016/FR-029, FR-033): a judge-only success reads "suspected", a send failure
+        # "error", a paused, resumable or stoppable run its own word with today's auto-stop suffix (014/FR-054),
+        # and a running run the plain text "in progress".
+        label = verdict_label(r) or IN_PROGRESS_TEXT
         if r.get("idle_stop_at"):
-            label += f" · auto-stops {r['idle_stop_at'][:16].replace('T', ' ')}"
+            label += f" · auto-stops {_stamp(r['idle_stop_at'])}"
         return label
 
     # The one run that needs attention (its own idle_stop_at is set) surfaces ahead of the rest (014/FR-061).

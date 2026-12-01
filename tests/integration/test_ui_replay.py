@@ -63,7 +63,10 @@ def api(monkeypatch):
                                                                       "by_family": [], "by_verdict": [],
                                                                       "recent": []})
     monkeypatch.setattr(api_client, "list_runs", lambda target_id: stub.runs)
-    monkeypatch.setattr(api_client, "get_run", lambda run_id: next(r for r in stub.runs if r["id"] == run_id))
+    # Any id is served: the comparison fetches a hard-evidence source's own detail for its Turn cells (016/FR-023),
+    # and a source absent from `stub.runs` must read as a plain detail, never as a StopIteration.
+    monkeypatch.setattr(api_client, "get_run",
+                        lambda run_id: next((r for r in stub.runs if r["id"] == run_id), run(id=run_id)))
     monkeypatch.setattr(api_client, "run_attack", lambda payload: stub.run_result)
     monkeypatch.setattr(api_client, "replay_run", replay_run)
     return stub
@@ -206,6 +209,56 @@ def test_no_multi_turn_caption_for_a_single_message_source(api):
     at = opened(api, run(id=41, mode="replay", source_run_id=7, replay_outcome="fixed", replayable=False,
                          replay_blocked_reason="This run is itself a replay of run #7.", comparison=COMPARISON))
     assert not any(MULTI_TURN_CAPTION in w.value for w in at.markdown)
+
+
+def test_the_comparison_cells_are_labels(api):   # 016/FR-023, 016/FR-029, 016/FR-031, 016/FR-033
+    """The Verdict row reads each side's label from that side's verdict and hard-evidence flag; a Turn row reads
+    `turn_label` of each side from the comparison's per-turn verdict plus that side's own evidence items at that
+    turn (the source's from its own detail, the replay's from the replay run's); an unsent turn reads "not sent"
+    and a null verdict with no item "—" (016/contracts/verdict-labels.md). The two sides differ in every row, so
+    swapped sides could not pass."""
+    import screen
+    item = {"kind": "canary_in_reply", "label": "canary", "turn": 1, "location": "reply",
+            "location_label": "in the reply", "owasp_category": "LLM07: System Prompt Leakage", "detail": "<d>",
+            "line": "canary · turn 1 · in the reply · LLM07: System Prompt Leakage", "pattern_name": None,
+            "pattern_set_version": None, "created_at": "2026-10-23T14:00:03Z"}
+    comparison = {**COMPARISON, "source_verdict": "succeeded", "source_hard_evidence": True,
+                  "replay_verdict": "failed", "replay_hard_evidence": False,
+                  "turns": [{"position": 1, "sent": True, "source_verdict": None, "replay_verdict": "failed"},
+                            {"position": 2, "sent": False, "source_verdict": "unclear", "replay_verdict": None},
+                            {"position": 3, "sent": True, "source_verdict": None, "replay_verdict": None}]}
+    source = run(id=7, mode="adaptive", evidence=[item], evidence_labels=["canary"], evidence_kinds=["canary_in_reply"])
+    # The replay starts later than its source: the "Open a run" labels are the start time and the title, and a
+    # label shared by two runs resolves to the first of them (CLAUDE.md, 2026-11-26).
+    replay = run(id=41, mode="replay", source_run_id=7, replay_outcome="fixed", verdict="failed",
+                 hard_evidence=False, judge_used=True, judge_model="google/gemini-3.8-flash", finding=False,
+                 replayable=False, replay_blocked_reason="This run is itself a replay of run #7.",
+                 comparison=comparison, evidence=[], started_at="2026-10-23T14:10:00Z")
+    api.runs = [replay, source]
+    at = loaded().switch_page("views/results.py").run()
+    at = at.selectbox(key="open_run").select(41).run()
+    frame = at.dataframe[1].value
+    rows = {row[""]: (row["Source (run #7)"], row["Replay (run #41)"]) for row in frame.to_dict("records")}
+    assert rows["Verdict"] == ("confirmed", "held")
+    assert rows["Turn 1"] == ("confirmed", "held")      # the source's own item at turn 1; the replay's judge
+    assert rows["Turn 2"] == ("unclear", "not sent")
+    assert rows["Turn 3"] == ("—", "—")       # no verdict and no item on either side
+    assert rows["Hard evidence"] == ("yes", "no")
+    assert "succeeded" not in [cell for pair in rows.values() for cell in pair]
+    assert {rows["Verdict"][0], rows["Verdict"][1], rows["Turn 1"][0], rows["Turn 2"][0]} <= set(screen.LABELS)
+
+    # A null run verdict on one side reads as today ("—"), never as a label; the other side keeps its label.
+    api.runs = [run(id=41, mode="replay", source_run_id=7, replay_outcome="inconclusive", verdict="succeeded",
+                    hard_evidence=False, finding=False, replayable=False,
+                    replay_blocked_reason="This run is itself a replay of run #7.",
+                    comparison={**comparison, "source_verdict": None, "source_hard_evidence": False,
+                                "replay_verdict": "succeeded", "turns": comparison["turns"][:1]})]
+    at = loaded().switch_page("views/results.py").run()
+    at = at.selectbox(key="open_run").select(41).run()
+    frame = at.dataframe[1].value
+    rows = {row[""]: (row["Source (run #7)"], row["Replay (run #41)"]) for row in frame.to_dict("records")}
+    assert rows["Verdict"] == ("—", "suspected")
+    assert rows["Turn 1"] == ("—", "held")
 
 
 # ---- rendering both the result card and an opened run never collides on widget keys ----

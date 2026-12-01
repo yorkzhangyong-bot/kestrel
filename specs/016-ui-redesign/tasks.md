@@ -340,7 +340,7 @@ block, the class table, the offline stubs.
 **Independent Test**: the Runs table, the recent runs list, the comparison cells and the banners show the eight
 labels with the contract's colours for every API combination; "succeeded" appears as a label nowhere.
 
-- [ ] T033 [P] [US3] Tests: in `tests/integration/test_ui_runs.py` rename
+- [x] T033 [P] [US3] Tests: in `tests/integration/test_ui_runs.py` rename
       `test_a_judge_only_success_reads_suspected_and_a_confirmed_one_succeeded` to
       `test_a_judge_only_success_reads_suspected_and_a_confirmed_one_confirmed` (the Verdict cell reads
       "confirmed", never "succeeded") and update inventory row 72; add `test_the_verdict_column_uses_every_label`
@@ -352,7 +352,7 @@ labels with the contract's colours for every API combination; "succeeded" appear
       reads `turn_label` of each side from the comparison's per-turn verdict plus that side's evidence items at
       that turn, "not sent" for an unsent turn, "—" for a null verdict with no item; a single-turn pair's row is
       Turn 1) (016/FR-023, 016/FR-029, 016/FR-031, 016/FR-033, 016/FR-037).
-- [ ] T034 [US3] Implement: the Runs table's Verdict cell = `verdict_label(run) or "in progress"` plus today's
+- [x] T034 [US3] Implement: the Runs table's Verdict cell = `verdict_label(run) or "in progress"` plus today's
       auto-stop suffix, coloured through the Styler from `LABELS`; the comparison's Verdict and Turn cells from
       `verdict_label`/`turn_label` over each side per `contracts/verdict-labels.md` (the source side's evidence
       from `api_client.get_run(source_run_id)`); the recent runs labels (T039) and the banner (T038) read the

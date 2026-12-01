@@ -452,11 +452,14 @@ def test_the_replay_comparison_lists_every_row_with_string_cells(api):  # FR-010
     assert frame[""].tolist() == ["Verdict", "Hard evidence", "Judge model", "Judge prompt", "Turn 1"]
     assert list(frame.columns) == ["", "Source (run #7)", "Replay (run #41)"]
     rows = {row[""]: (row["Source (run #7)"], row["Replay (run #41)"]) for row in frame.to_dict("records")}
-    assert rows["Verdict"] == ("succeeded", "failed")
+    # The Verdict and Turn cells are each side's labels (016/FR-023, FR-029): the source succeeded with hard
+    # evidence, the replay's judge held; the Turn 1 cells follow the per-turn verdicts (the stubbed source detail
+    # carries no evidence item, so its succeeded turn reads suspected).
+    assert rows["Verdict"] == ("confirmed", "held")
     assert rows["Hard evidence"] == ("yes", "no")
     assert rows["Judge model"] == ("\u2014", "google/gemini-3.8-flash")
     assert rows["Judge prompt"] == ("\u2014", "judge@1")
-    assert rows["Turn 1"] == ("succeeded", "failed")
+    assert rows["Turn 1"] == ("suspected", "held")
 
 
 def test_a_resumable_and_a_stoppable_run_show_the_auto_stop_caption(api):  # FR-010 (row 53)
