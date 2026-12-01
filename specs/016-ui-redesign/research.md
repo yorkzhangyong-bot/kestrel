@@ -411,7 +411,9 @@ it; a null verdict reads as today's "—"). Each `Turn N` row applies the chat-b
 comparison's own per-turn verdict for that side (`turns[].source_verdict` / `turns[].replay_verdict`, which the
 API derives for both sides, the last-turn rule of #59 included) plus that run's own evidence items at that turn
 — the replay side's from the replay run's detail `evidence[]`, the source side's from
-`api_client.get_run(source_run_id)` (an existing endpoint); a single-turn pair's one synthetic turn is turn 1
+`api_client.get_run(source_run_id)` (an existing endpoint), fetched only when `source_hard_evidence` is true
+(a source without hard evidence carries no item) and shown as today's error element when it fails, the Turn
+cells then falling back to the per-turn verdicts alone; a single-turn pair's one synthetic turn is turn 1
 (`build_comparison` emits it for both sides); a turn whose `sent` is false reads "not sent" as today; a cell with
 a null verdict and no item reads as today's "—". The hard-evidence, judge-model and judge-prompt rows and the
 outcome stay the API's values verbatim.
@@ -449,7 +451,8 @@ caption is omitted then too); the resumable banner's turn N is `len(detail["turn
 plus one, the turn the run was in when it stopped — never `turns_used`: the claim's INSERT in
 `src/kestrel/store.py` leaves `turns_used` null and only `finish_run` writes it, and `api/main.py::run_detail`
 passes it through, so it is null for every in-progress run and `None + 1` would raise (review round 3, finding
-1); the paused banner's N is `pending_turn.turn`. The metrics row shows "—" for `turns_used` and `tokens_used`
+1); the paused banner's N is `pending_turn.turn`, and the "before turn N" clause is omitted when `pending_turn`
+is null, as the auto-stops clause is. The metrics row shows "—" for `turns_used` and `tokens_used`
 when they are null (every paused, resumable, stoppable or running run), as today's footer already omits them. A
 replay run with a recorded outcome takes its lead and alert kind from `replay_outcome` (fixed → "Held on
 replay", success; still_vulnerable → "Still vulnerable on replay", error; inconclusive → "Inconclusive on

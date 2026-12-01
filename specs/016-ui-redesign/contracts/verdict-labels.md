@@ -61,7 +61,9 @@ when there is none; "at turn N" is omitted for a single-turn run, as today. The 
 `evidence_labels` (a pre-013 run's derived "canary"), joined by " + " exactly as today's headline joins them.
 "auto-stops <idle_stop_at>" is omitted when `idle_stop_at` is null (the API returns none while
 `last_activity_at` is null; today's caption is omitted the same way). The paused banner's N is
-`pending_turn.turn`; the resumable banner's N is `len(detail["turns"]) + 1` — the run detail's recorded turns
+`pending_turn.turn`, and "waiting for you before turn N" is omitted the same way when `pending_turn` is null (the
+spec's "paused run with no pending message yet" edge case: the lead and the controls still render); the
+resumable banner's N is `len(detail["turns"]) + 1` — the run detail's recorded turns
 plus one, the turn the run was in when it stopped — never `turns_used`, which the store writes only when a run
 finishes and which is therefore null for every in-progress run (review round 3, finding 1).
 
@@ -141,7 +143,11 @@ One rule for both sides (review round 2, finding 6):
 | Turn N | the chat-badge rule, `turn_label`, over the comparison's own per-turn verdict for this side (`turns[].source_verdict`) plus the source run's own evidence items at turn N (from `api_client.get_run(source_run_id)`'s `evidence[]`) | the same over `turns[].replay_verdict` plus the replay run's own items at turn N (its detail's `evidence[]`); "not sent" when `sent` is false, as today |
 
 A single-turn pair's one synthetic turn is turn 1 (`build_comparison` emits `position=1` for both sides); a
-cell with a null verdict and no evidence item at that turn reads as today ("—").
+cell with a null verdict and no evidence item at that turn reads as today ("—"). The source run's detail is
+fetched only when the comparison's `source_hard_evidence` is true — a source without hard evidence carries no
+evidence item (feature 013: any item ends the run with hard evidence), so no fetch is needed to know its cells
+— and an `ApiError` on that fetch is shown as today's error element while the Turn cells fall back to the
+per-turn verdicts alone (analysis finding C2).
 
 The outcome line, the multi-turn caption, the source link, replayability, the blocked reason and the advisory
 stay API-computed and verbatim.

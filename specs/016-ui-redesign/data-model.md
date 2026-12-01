@@ -75,15 +75,17 @@ finished single-turn run's turns.
 ```
 attention = [r for r in runs if r["run_state"] in {"paused", "resumable", "stoppable"}]   # the runs with idle_stop_at set
 shown = run_selection
+        or (run_result["id"] if run_result else None)     # an action or a test placed a run without a selection
         or (attention[0]["id"] if attention else None)   # the list is already attention-first, newest first
         or (runs[0]["id"] if runs else None)
 ```
 
 The detail is `run_result` when its id equals `shown`, else `api_client.get_run(shown)`.
 
-Part 1 ships the first step only: `shown = run_selection`, else `run_result["id"]` when a `run_result` exists
-with no selection (an action or a test placed it directly), else nothing; the attention-first and newest
-fallbacks are part 2 (T039).
+Part 1 shipped the first two steps (`run_selection`, else `run_result["id"]` when a `run_result` exists with no
+selection — an action or a test placed it directly — else nothing); part 2 adds the attention-first and newest
+fallbacks after them (T039), keeping the `run_result` step, which the tests that inject a run detail directly
+rely on (analysis finding I1).
 
 ### Status bar
 

@@ -345,7 +345,8 @@ labels with the contract's colours for every API combination; "succeeded" appear
       `test_a_judge_only_success_reads_suspected_and_a_confirmed_one_confirmed` (the Verdict cell reads
       "confirmed", never "succeeded") and update inventory row 72; add `test_the_verdict_column_uses_every_label`
       (unclear, stoppable, paused/resumable with today's auto-stop suffix, "in progress" for running) and a unit
-      check that `_verdict_css(run)` returns the `LABELS` hex pair of `verdict_label(run)`; in
+      check that `_verdict_css(run)` returns the `LABELS` hex pair of `verdict_label(run)` and no style at all
+      for a run with no label; in
       `tests/integration/test_ui_replay.py` add `test_the_comparison_cells_are_labels` (the Verdict row reads
       the two sides' labels from each side's verdict and hard-evidence flag, "—" for a null verdict; a Turn row
       reads `turn_label` of each side from the comparison's per-turn verdict plus that side's evidence items at
@@ -427,10 +428,14 @@ opens on the right run; recent runs swap it.
       016/FR-026). T036 passes.
 - [ ] T039 [US2] Implement in `ui/screen.py` and `ui/views/attack.py`: `recent_run_<id>` buttons (the first
       five of the attention-first list, `width="stretch"`, plain-text labels) setting `run_selection`;
-      `resolve_shown_run(runs)` (selection → first run with `run_state in {paused, resumable, stoppable}` →
-      newest → None); the "Showing run #<id> …" caption with its reason suffix; the detail from `run_result` when
-      its id matches, else `api_client.get_run`; the `runs_table_epoch` bump when the selection changes through
-      anything but the table (016/FR-016, 016/FR-027, 016/FR-028, research D13). T037 passes.
+      `resolve_shown_run(runs)` (selection → part 1's `run_result` id when one was placed without a selection →
+      first run with `run_state in {paused, resumable, stoppable}` → newest → None; the `run_result` step stays,
+      since the tests that inject a run detail directly rely on it — analysis finding I1); the "Showing run
+      #<id> …" caption with its reason suffix; the detail from `run_result` when its id matches, else
+      `api_client.get_run`; with no target the run view column renders nothing (the setup card's caption is the
+      page's one no-target caption: `attack-run.spec.ts` locates it exactly once); the `runs_table_epoch` bump
+      when the selection changes through anything but the table (016/FR-016, 016/FR-027, 016/FR-028, research
+      D13). T037 passes.
 
 ## Phase 9: User Story 4 — The Results page tells the story of a target (P2, Part 2)
 
@@ -503,7 +508,20 @@ opens the run beneath; Report and Profile render.
       `tests/unit/test_ui_approve_node.py::test_a_paused_run_shows_the_pending_message_and_three_controls` (the
       pending message is the last bubble's code body), `tests/integration/test_ui_experience.py::
       test_the_profile_shows_counts_and_recent_summaries` (the family count is read from the by-family chart
-      dataset, the summary from `st.code`); and extend `tests/integration/test_ui_plain_text.py`: markup through
+      dataset, the summary from `st.code`); the part-1 016 assertions part 2's own contract changes, re-pointed
+      the same way (analysis finding C1): `tests/integration/test_ui_pages.py` —
+      `test_the_results_page_carries_the_cards_and_three_tabs` (five metric labels, Classes tested fourth),
+      `test_each_page_has_the_reference_column_layout` (Results: a five-column row, the two-column heat-map/chart
+      row, then the tabs), `test_the_hard_caps_expander_is_read_only` (the expander count is read inside the
+      setup card's column, since last-run-on-open renders the run view's own expanders beside it),
+      `test_the_profile_tab_shows_its_states_counts_and_summaries` (the family counts from the by-family chart
+      dataset, the by-verdict counts from the runs list's labels in the by-verdict chart dataset),
+      `test_the_replay_comparison_lists_every_row_with_string_cells` (the Verdict and Turn cells read
+      `confirmed`/`held`, the labels of each side), `test_a_judge_only_success_banner_names_the_judge_model`
+      (the alert is `st.warning` and the badge `suspected`); and the `tests/integration/test_ui_replay.py`
+      fixture's `get_run` stub, widened to serve any id (the comparison now fetches a hard-evidence source's
+      detail, D25; the stub raised `StopIteration` for a source absent from `stub.runs`, which no assertion edit
+      covers — analysis finding C2; no assertion changes); and extend `tests/integration/test_ui_plain_text.py`: markup through
       the bubbles (attacker message, reply, judge note), the pending message, the evidence detail, the Results
       opened run and the Profile summaries → only `text`/`code`; every badge markdown value is one of the eight
       labels; the heat-map and status-bar markdown values contain only escaped forms of the markup fed in
