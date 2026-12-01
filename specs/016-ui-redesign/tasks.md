@@ -301,7 +301,7 @@ test finds every part-1 row's test; the persistence tests pass.
 **⚠️ Blocks every part-2 story**: the label and banner tables, the two label functions, the badge and its style
 block, the class table, the offline stubs.
 
-- [ ] T029 [P] Write `tests/unit/test_ui_verdict_labels.py` (`FEATURE = "016"`): parse the labels table of
+- [x] T029 [P] Write `tests/unit/test_ui_verdict_labels.py` (`FEATURE = "016"`): parse the labels table of
       `specs/016-ui-redesign/contracts/verdict-labels.md` and assert `screen.LABELS` equals it (eight labels, the
       hex pairs); parse the banner table's Badge and Alert columns only and assert `screen.BANNERS` maps each
       label to that alert kind (the nine rows, and the three replay outcomes to success/error/warning) — never
@@ -314,15 +314,15 @@ block, the class table, the offline stubs.
       `tests/unit/test_ui_safety.py`'s allowed HTML sites to the four (`inject_css`, `status_bar`, `heat_map`,
       `badge`) (016/FR-002, 016/FR-029, 016/FR-030, 016/FR-031, 016/FR-032, 016/FR-033, 016/FR-042, 016/SC-002,
       016/SC-004).
-- [ ] T030 [P] Write `tests/unit/test_ui_owasp_classes.py` (`FEATURE = "016"`): `screen.OWASP_CLASSES` is ten
+- [x] T030 [P] Write `tests/unit/test_ui_owasp_classes.py` (`FEATURE = "016"`): `screen.OWASP_CLASSES` is ten
       `(code, name)` pairs LLM01…LLM10 in order and `{f"{code}: {name}"}` equals the union of
       `kestrel.report.owasp.TESTED`/`DETECTED` `owasp_class` values and `UNTESTED` names (016/FR-035).
-- [ ] T031 [P] Add the autouse offline stubs to `tests/conftest.py` beside `_offline_run_log` (the same shape:
+- [x] T031 [P] Add the autouse offline stubs to `tests/conftest.py` beside `_offline_run_log` (the same shape:
       skipped for e2e-marked tests, `monkeypatch.setattr(api_client, ...)`): `get_run` returning a minimal
       finished single-turn run detail for any id, and `list_experiments` returning `[]`; a test that needs its own
       shape overrides them as the run-log tests do (research D13, review round 1 finding 9) (016/FR-027,
       016/FR-057).
-- [ ] T032 Implement in `ui/screen.py`: `LABELS`, `NEUTRAL_TILE`, `BADGE_CSS` (one separate
+- [x] T032 Implement in `ui/screen.py`: `LABELS`, `NEUTRAL_TILE`, `BADGE_CSS` (one separate
       `<style>…</style>` block with the `.kbadge` rule) and `CSS = REFERENCE_CSS + BADGE_CSS`, `BANNERS` (label →
       alert kind), `verdict_label(run)`, `turn_label(turn, evidence_items)`, `badge(label)` (asserts `label in
       LABELS`, renders the escaped span with `unsafe_allow_html=True`), `banner(run)` (badge, alert kind, text per

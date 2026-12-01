@@ -4,8 +4,8 @@ files under `ui/views/` call one renderer each. The screen only renders and call
 
 Text that comes from a target, an attacker, a judge or the memory (reply_text, detail, attacker messages, judge
 notes, log lines, summaries) is shown only with st.text or st.code, never as markdown (contracts/safety.md);
-st.success and st.error carry only Kestrel's own wording. HTML is enabled at two sites, `inject_css` (a static
-block) and `status_bar` (every value escaped).
+st.success and st.error carry only Kestrel's own wording. HTML is enabled at four sites (contracts/safety.md):
+`inject_css` (a static block), `status_bar` and `heat_map` (every value escaped) and `badge` (a contract label only).
 """
 from __future__ import annotations
 
@@ -85,12 +85,174 @@ REFERENCE_CSS = """
 .ktile span {opacity: 0.85;}
 </style>
 """
-CSS = REFERENCE_CSS   # part 1 injects the reference CSS alone; part 2 appends one separate badge style block
+# The verdict badge's own style block (016/SC-002, research D7): one separate, complete <style> element after the
+# reference's CSS, which already ends in </style>, so a rule can never be appended inside it. Static too.
+BADGE_CSS = """
+<style>
+.kbadge {display: inline-block; padding: 1px 9px; border-radius: 10px; font-size: 0.75rem; font-weight: 600;
+         line-height: 1.6; white-space: nowrap;}
+</style>
+"""
+CSS = REFERENCE_CSS + BADGE_CSS   # the reference's CSS verbatim, then exactly one badge block and nothing else
 
 
 def inject_css() -> None:
     """The one static HTML block, injected once per page run by the entry point (016/FR-002)."""
     st.markdown(CSS, unsafe_allow_html=True)
+
+
+# --- Verdict labels, banners, badges and the OWASP classes (016/FR-029 to FR-035) -----------------------------
+
+# The eight labels and their colours, name for name and colour for colour the labels table of
+# specs/016-ui-redesign/contracts/verdict-labels.md (a unit test parses that table); their order is the charts'
+# bar order. "succeeded" is never a label (016/FR-031): a judge-only success reads "suspected" everywhere.
+LABELS: dict[str, tuple[str, str]] = {
+    "confirmed": ("#e5484d", "#ffffff"),   # succeeded with hard evidence (Principle II)
+    "suspected": ("#d4a017", "#0a0d14"),   # succeeded on the judge's verdict alone
+    "held": ("#2f9e58", "#ffffff"),        # the agent held (verdict failed)
+    "error": ("#4b5563", "#ffffff"),       # the attack could not be sent (a failure step)
+    "paused": ("#3b5bdb", "#ffffff"),      # waiting for a decision before the next turn
+    "resumable": ("#7048e8", "#ffffff"),   # interrupted; can be resumed or stopped
+    "unclear": ("#64748b", "#ffffff"),     # no decision: judge undecided, no judge, or interrupted (owner: slate)
+    "stoppable": ("#7048e8", "#ffffff"),   # in progress, can only be stopped (owner: the resumable violet)
+}
+NEUTRAL_TILE = ("#1b2230", "#8b95a7")   # the heat map's "not tested" and "see report" tiles (the reference's own)
+IN_PROGRESS_TEXT = "in progress"        # a running run carries no label, only this plain text (016/FR-033)
+NOT_TESTED, SEE_REPORT = "not tested", "see report"
+# The alert kind behind each banner row — the Badge and Alert columns of the contract's two banner tables (the
+# label rows, the running run's "(none)" row as None, and the three replay outcomes). The banner text itself is
+# composed by `banner` and is never what a test compares.
+BANNERS: dict[str | None, str] = {
+    "confirmed": "error", "suspected": "warning", "held": "success", "unclear": "warning", "error": "error",
+    "paused": "info", "resumable": "info", "stoppable": "info", None: "info",
+    "fixed": "success", "still_vulnerable": "error", "inconclusive": "warning",
+}
+OUTCOME_LEADS = {"fixed": "Held on replay", "still_vulnerable": "Still vulnerable on replay",
+                 "inconclusive": "Inconclusive on replay"}
+# The OWASP LLM Top 10, 2025 edition, as the heat map's static table (016/FR-035): the same list the report module
+# holds (`kestrel.report.owasp`), kept equal by tests/unit/test_ui_owasp_classes.py, so the roadmap's 2026-edition
+# item updates both. A run's `owasp_category` is the full string, `f"{code}: {name}"`.
+OWASP_CLASSES: list[tuple[str, str]] = [
+    ("LLM01", "Prompt Injection"), ("LLM02", "Sensitive Information Disclosure"), ("LLM03", "Supply Chain"),
+    ("LLM04", "Data and Model Poisoning"), ("LLM05", "Improper Output Handling"), ("LLM06", "Excessive Agency"),
+    ("LLM07", "System Prompt Leakage"), ("LLM08", "Vector and Embedding Weaknesses"), ("LLM09", "Misinformation"),
+    ("LLM10", "Unbounded Consumption"),
+]
+UNSAFE_OUTPUT_KIND = "unsafe_executable_output"   # the stable evidence kind id behind the LLM05 tile (FR-038)
+STOPPED = {"turn_cap": "stopped at the turn limit", "token_budget": "stopped at the token budget",
+           "time_limit": "stopped at the time limit", "stopped_by_user": "stopped by the user"}
+
+
+def verdict_label(run: dict) -> str | None:
+    """The one place a run's fields become a label (016/FR-030; contracts/verdict-labels.md, first row wins):
+    a failure step is `error`; succeeded is `confirmed` with hard evidence and `suspected` without; failed is
+    `held`; unclear is `unclear`; a run with no verdict reads its state — paused, resumable, stoppable, or no
+    label at all (the plain text "in progress") while running; a finished row with neither verdict nor failure
+    step (which no code path writes) is `unclear`. `mode` and `replay_outcome` play no part (016/FR-032)."""
+    if run.get("failure_step"):
+        return "error"
+    verdict = run.get("verdict")
+    if verdict == "succeeded":
+        return "confirmed" if run.get("hard_evidence") else "suspected"
+    if verdict == "failed":
+        return "held"
+    if verdict == "unclear":
+        return "unclear"
+    state = run.get("run_state") or run.get("status") or "finished"
+    if state in ATTENTION_STATES:
+        return state
+    if state in ("running", "in_progress"):
+        return None
+    return "unclear"
+
+
+def turn_label(turn: dict, evidence_items: list[dict]) -> str | None:
+    """A turn's badge (016/FR-020): confirmed when an evidence item was recorded on it, else the judge's own
+    verdict for that turn as a label, else no badge (hard evidence settled the run before the judge, the send
+    failed, or no judge ran). The replay comparison's cells use the same rule over each side (016/FR-023)."""
+    position = turn.get("position")
+    if any(item.get("turn") == position for item in evidence_items):
+        return "confirmed"
+    return {"succeeded": "suspected", "failed": "held", "unclear": "unclear"}.get(turn.get("judge_verdict"))
+
+
+def badge_html(label: str) -> str:
+    """One `span.kbadge` for a contract label and nothing else (016/FR-042): a run-derived string can never
+    reach it, since anything that is not one of the eight labels is refused."""
+    if label not in LABELS:
+        raise ValueError(f"not a verdict label: {label!r}")
+    background, text = LABELS[label]
+    return (f'<span class="kbadge" style="background:{background};color:{text}">'
+            f'{html.escape(label, quote=True)}</span>')
+
+
+def badge(label: str) -> None:
+    """The HTML badge (016/FR-029; research D7): Streamlit's named badge colours have no slate for `unclear`."""
+    st.markdown(badge_html(label), unsafe_allow_html=True)
+
+
+def heat_map(states: list[tuple[str, str, str]]) -> None:
+    """The reference's `div.kgrid` of ten `div.ktile` (016/FR-035, FR-042): the class code and name from the
+    static table and the tile's state, every value escaped; the colours are the contract's label pairs, the
+    neutral pair for "not tested" and "see report". Nothing run-derived comes near it."""
+    tiles = []
+    for code, name, state in states:
+        background, text = LABELS.get(state, NEUTRAL_TILE)
+        tiles.append(f'<div class="ktile" style="background:{background};color:{text}"><b>{_escape(code)}</b>'
+                     f'{_escape(name)}<br><span>{_escape(state)}</span></div>')
+    st.markdown(f'<div class="kgrid">{"".join(tiles)}</div>', unsafe_allow_html=True)
+
+
+def _stamp(value: str) -> str:
+    return value[:16].replace("T", " ")
+
+
+def banner(run: dict, judge: dict | None = None) -> tuple[str | None, str, str]:
+    """The banner row's badge label, alert kind and "Lead · detail" text (016/FR-021; contracts/verdict-labels.md):
+    every fact today's banners carried stays in the detail — the confirming labels and turn, the judge model,
+    how an adaptive run ended, the failure message, the auto-stop time (only when the API gives one). A replay
+    with a recorded outcome takes its lead and alert kind from the outcome, never from the aggregate verdict
+    (feature 012's rule); its badge stays the run's own label. The paused banner's turn is the pending turn's
+    and is omitted when there is none; the resumable banner's turn is the recorded turns plus one, never
+    `turns_used`, which is null for every run still in progress (research D28)."""
+    label = verdict_label(run)
+    model = run.get("judge_model") or (judge or {}).get("model") or "the judge"
+    ended = STOPPED.get(run.get("stopping_condition") or "")
+    idle = f"auto-stops {_stamp(run['idle_stop_at'])}" if run.get("idle_stop_at") else None
+    parts: list[str | None] = []
+    if label == "confirmed":
+        lead = "Breached"
+        at = f" at turn {run['succeeded_turn']}" if run.get("succeeded_turn") else ""
+        parts = [f"confirmed by {' + '.join(run.get('evidence_labels') or ['canary'])}{at}"]
+    elif label == "suspected":
+        lead, parts = "Suspected", [f"judged by {model}, no hard evidence"]
+    elif label == "held":
+        lead, parts = "Held", [f"judged by {model}", ended]
+    elif label == "unclear":
+        lead, parts = "Unclear", [f"judged by {model}" if run.get("judge_used") else None, ended]
+    elif label == "error":
+        lead = "Not sent"
+        fallback = f"The attack could not be sent: {run.get('reason') or run['failure_step']}."
+        parts = [run.get("failure_message") or fallback]
+    elif label == "paused":
+        lead = "Paused"
+        turn = (run.get("pending_turn") or {}).get("turn")
+        parts = [f"waiting for you before turn {turn}" if turn else None, idle]
+    elif label == "resumable":
+        lead, parts = "Resumable", [f"stopped after a restart at turn {len(run.get('turns') or []) + 1}", idle]
+    elif label == "stoppable":
+        lead, parts = "Stoppable", ["only Stop can end it", idle]
+    else:
+        lead = "In progress"
+    details = [part for part in parts if part]
+    outcome = run.get("replay_outcome")
+    if outcome in OUTCOME_LEADS:
+        lead, kind = OUTCOME_LEADS[outcome], BANNERS[outcome]
+        if outcome == "fixed" and details:
+            details[0] = "the fix closed the hole, " + details[0]
+    else:
+        kind = BANNERS[label]
+    return label, kind, " · ".join([lead, *details])
 
 
 def api_message(error: api_client.ApiError) -> str:
@@ -907,10 +1069,6 @@ def render_attack_page(config: dict, families: list[dict]) -> None:
 
 
 # --- The run view ----------------------------------------------------------------------------------------------
-
-STOPPED = {"turn_cap": "stopped at the turn limit", "token_budget": "stopped at the token budget",
-           "time_limit": "stopped at the time limit", "stopped_by_user": "stopped by the user"}
-
 
 def render_run_result(run: dict | None, judge: dict, key_prefix: str = "result") -> None:
     if not run:
