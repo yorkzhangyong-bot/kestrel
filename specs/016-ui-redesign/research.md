@@ -94,9 +94,14 @@ through the "Open a run" selectbox (D14).
 
 **Decision**: the by-verdict charts, the Profile by-family chart and the experiment arm chart are `st.bar_chart`
 calls over a pandas object (pandas is already what today's `ui/app.py` imports for every table; no new
-dependency). Per-bar colours come from a colour column of hex strings in a long-format frame
-(`st.bar_chart(frame, x="label", y="count", color="colour")`, probed: the Vega-Lite spec's colour scale range is
-exactly the hex list); the arm chart's two series use `color=[confirmed, suspected]`.
+dependency). Per-bar colours come from `color=[…]` over a wide frame — one column per label present, the counts
+on the diagonal, the labels as an explicit `label` column passed as `x=` with `y=` the label columns — so the
+Vega-Lite colour scale names its domain (the labels) next to its range (the hex list), and `x_label=""` with
+`y_label=""` keeps both axes untitled. A long frame with a colour column set only the range, which Vega-Lite paired
+with its alphabetical default domain (review round 1, finding 1); an x taken from the index made Streamlit reset
+the index in place, a pandas deprecation (round 2, finding 5); an explicit `y=` titles the count axis unless
+`y_label=""` is passed (round 3, finding 1). The arm chart's two series use `x="arm"`,
+`color=[confirmed, suspected]` and `stack=False`.
 
 **Rationale**: probed — a bar chart appears in `AppTest` as `at.get("vega_lite_chart")[i]` (an `UnknownElement`;
 the name `arrow_vega_lite_chart` returns nothing), whose `.proto.datasets[0].data.data` converts back with
@@ -186,7 +191,7 @@ REFERENCE_CSS + BADGE_CSS`. The equality test compares `REFERENCE_CSS` with the 
 orange, yellow, green, blue, violet, gray, primary, rainbow) have no slate, so an `unclear` badge could not differ
 from `error`'s gray. The owner allowed an HTML badge whose text is a fixed contract label (Clarifications,
 question 2). The Runs table keeps colouring its verdict cells through the pandas Styler (today's pattern), the
-charts through a colour column (D4), the heat map through the tiles' inline styles (D8). Recent-run buttons carry
+charts through a `color=[…]` list over a wide frame (D4), the heat map through the tiles' inline styles (D8). Recent-run buttons carry
 the label word as plain text with no colour (a button label cannot carry HTML; owner, review round 1).
 
 ## D8 — The four HTML sites and the escaping rule

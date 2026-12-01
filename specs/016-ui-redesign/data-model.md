@@ -106,7 +106,8 @@ see report}`; "Classes tested" = tiles whose state is not "not tested".
 ### Runs-by-verdict charts (Results and Profile)
 
 `{label: count}` over the target's non-replay runs that have a label, in label order, with the label's background
-colour as the bar colour (a long-format frame with a colour column). Replays are excluded, like the cards and the
+colour as the bar colour (a wide frame: one column per label present, the counts on the diagonal, the labels as an
+explicit `label` column passed as `x=`, `color=[…]` in the same order, and `x_label=""`, `y_label=""`). Replays are excluded, like the cards and the
 heat map; the Profile tab's by-verdict chart is the same series.
 
 ### Recent runs

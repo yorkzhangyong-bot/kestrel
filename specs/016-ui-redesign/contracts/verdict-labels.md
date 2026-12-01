@@ -35,8 +35,9 @@ Badge rendering: a badge is HTML (`<span class="kbadge" style="background:<bg>;c
 `unsafe_allow_html=True`, its `.kbadge` rule in one separate `<style>` block after the reference's CSS) whose text
 is one of the eight labels above and nothing else — never a run-derived string, never an API message
 (`contracts/safety.md`). Streamlit's named badge colours have no slate, which is why the badge is HTML. The Runs
-table colours its verdict cells through the pandas Styler with the same hex pairs, the charts through a colour
-column, the heat map through the tiles' inline styles. The recent-run buttons show the label word as plain text
+table colours its verdict cells through the pandas Styler with the same hex pairs, the charts through a
+`color=[…]` list over a wide frame (one column per label present, so the colour scale's domain is explicit), the
+heat map through the tiles' inline styles. The recent-run buttons show the label word as plain text
 with no colour: a button label cannot carry HTML (owner, review round 1).
 
 ## The banner row — one per run view (owner decision, review round 1)
@@ -196,7 +197,9 @@ A run's `owasp_category` is the full class string (`"LLM01: Prompt Injection"`);
 
 One bar per label present among the selected target's **non-replay** runs (replays excluded, like the cards and
 the heat map; runs with no label excluded), in the table's label order, the bar's colour the label's background
-colour (a colour column of hex strings; probed in research D4). The Profile tab's by-verdict chart is the same
+colour: a wide frame with one column per label present, the counts on the diagonal and the labels as an explicit
+`label` column passed as `x=`, with `color=[…]` in the same order, so the colour scale names its domain next to its
+range, and `x_label=""`, `y_label=""`, so neither axis carries a title (research D4). The Profile tab's by-verdict chart is the same
 series; its by-family chart and its recent summaries come from the memory records. A test reads each chart's data
 back and compares the counts with the run list.
 

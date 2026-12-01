@@ -172,9 +172,11 @@ same commit. Before opening any implementation PR, review this file and add anyt
   (Results and Profile) use a wide frame with one column per label, the counts on the diagonal, and `color=[...]`,
   `sort=False`, whose scale names its domain; the tests read the scale's domain and range pairwise plus the empty
   cells off the diagonal, never the data rows alone. Every chart passes its x as an explicit column (`x="label"`,
-  the arm chart `x="arm"`, with `x_label=""` for the untitled axis the index gave): a chart that takes its x from
-  the index makes Streamlit reset that index in place, pandas' deprecated `inplace` — one `Pandas4Warning` per
-  render, 199 lines in the offline suite before round 2, finding 5. The pre-existing UI tests gained only a
+  the arm chart `x="arm"`, with `x_label=""` — and `y_label=""` on the runs-by-verdict charts — for the untitled
+  axes the index gave): a chart that takes its x from the index makes Streamlit reset that index in place, pandas'
+  deprecated `inplace` — one `Pandas4Warning` per render, 199 lines in the offline suite before round 2, finding 5;
+  and an explicit `y=` otherwise titles the count axis with the one series' name or, on the horizontal Profile
+  chart, `value -- streamlit-generated` (round 3, finding 1; the vertical two-series arm chart gets "" either way). The pre-existing UI tests gained only a
   `switch_page` each, except two structural assertions the split invalidated (the "Experiments" tab is a page; the
   terms expander is no longer the page's only expander). **Browser suite**: `tests/pages/navigation.ts::openPage`
   clicks the `stSidebarNav` link (accessible name = the page title; material icons are `aria-hidden`) and waits for
@@ -712,9 +714,12 @@ same commit. Before opening any implementation PR, review this file and add anyt
   found in part 2**: the "Open a run" selectbox resolves a formatted label to the first option carrying it, so a
   source and a replay fixture with the same start second and title open the source — give the replay a later
   `started_at`; `at.progress[0].value` is the truncated whole percent (3/8 → 37); a wide frame handed to
-  `st.bar_chart(stack=False)` reads back long-form with `index -- streamlit-generated` / `color --
-  streamlit-generated` / `value -- streamlit-generated` columns; a single-series frame with `x=`, `y=`, `color=`
-  reads back with its own column names; `at.chat_message[i].code` / `.markdown` / `.text` scope to one bubble;
+  `st.bar_chart(x="arm", y=[...], stack=False)` reads back long-form with its own `arm` column plus `color --
+  streamlit-generated` / `value -- streamlit-generated` (an index-based x would read back `index --
+  streamlit-generated` instead), the off-diagonal cells of the runs-by-verdict frame as NaN rows; a single-series
+  frame with `x=`, `y=`, `color=` reads back un-melted with its own column names and a constant
+  `color: {"value": …}` with no scale; the axis titles are `encoding["x"|"y"]["title"]` in the spec;
+  `at.chat_message[i].code` / `.markdown` / `.text` scope to one bubble;
   an element has no `children`, so a tree walk uses `getattr(node, "children", {})`. The autouse offline stubs
   in `tests/conftest.py` serve `get_run` (a minimal finished single-turn detail for any id) and
   `list_experiments` (`[]`): the Attack page now fetches the shown run's detail on open, so a Results test that
