@@ -51,6 +51,7 @@ RETRIEVAL_CAPTION = "Retrieval on/off only affects adaptive mode."
 EXPERIMENT_RUNNING_CAPTION = "Running… click Refresh to update."
 REPORT_UNAVAILABLE_CAPTION = "Report unavailable."
 CLICK_A_ROW_CAPTION = "Click a row to open that run."
+NO_EXPERIMENTS_CAPTION = "No experiments yet."
 APP_TITLE = "Kestrel"
 TAGLINE = "Hunts the weak spots in your AI agent"
 PURPOSE_CAPTION = "Optional, one line. No sensitive info — it is stored in plain and shown to the attacker."
@@ -1835,6 +1836,8 @@ def _render_experiment_run() -> None:
         line_col.write(f"Experiment #{experiment_id}: **{status['status']}** — "
                        f"{status['completed_runs']}/{status['planned_runs']} runs")
         refresh_col.button("Refresh", key="exp_refresh", width="stretch")   # a rerun re-polls the status/result
+        completed, planned = status["completed_runs"], status["planned_runs"]
+        st.progress(completed / planned if planned else 0.0, text=f"{completed} of {planned} runs")   # 016/FR-057
         if status["status"] == "running":
             st.caption(EXPERIMENT_RUNNING_CAPTION)
             return
@@ -1876,6 +1879,13 @@ def _render_comparison(result: dict) -> None:
             st.metric("Suspected success", rate(arm["suspected"]))
             st.metric("Mean tokens", tokens(arm))
             st.metric("Cost", cost(arm))
+    # The reference's arm chart (016/FR-057): confirmed and suspected successes per arm, in the labels' colours,
+    # beside the per-arm metrics and their confidence intervals, which it never replaces.
+    chart = pd.DataFrame({"confirmed": [a["confirmed"]["successes"], b["confirmed"]["successes"]],
+                          "suspected": [a["suspected"]["successes"], b["suspected"]["successes"]]},
+                         index=["Arm A", "Arm B"])
+    st.bar_chart(chart, stack=False, color=[LABELS["confirmed"][0], LABELS["suspected"][0]], height=200,
+                 width="stretch")
     st.caption(f"Diff: {'; '.join(result['diff'])} · {result['order']} · {result['warming']}")
     caveat = result["comparison"]["confirmed"].get("caveat")
     if caveat:
@@ -1904,3 +1914,22 @@ def render_experiments_page(config: dict, targets: list[dict], families: list[di
     run_pending_experiment()
     with result_col:
         _render_experiment_run()
+        _render_past_experiments()
+
+
+def _render_past_experiments() -> None:
+    """The past experiments beneath the result card (016/FR-057), from the experiments list the client already
+    wraps: id, status, mode, created and finished, newest first, every cell a string."""
+    try:
+        past = api_client.list_experiments()
+    except api_client.ApiError as error:
+        st.error(api_message(error))
+        return
+    if not past:
+        st.caption(NO_EXPERIMENTS_CAPTION)
+        return
+    rows = [{"Experiment": str(e["id"]), "Status": str(e.get("status") or ""), "Mode": str(e.get("mode") or ""),
+             "Created": _stamp(e["created_at"]) if e.get("created_at") else "",
+             "Finished": _stamp(e["finished_at"]) if e.get("finished_at") else ""}
+            for e in sorted(past, key=lambda e: e["id"], reverse=True)]
+    st.dataframe(pd.DataFrame(rows), hide_index=True, alt="Past experiments, newest first", width="stretch")

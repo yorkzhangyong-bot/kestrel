@@ -142,7 +142,7 @@ def test_the_screen_reads_only_the_allow_listed_api_client_names():  # FR-056
                     and node.value.id == "api_client":
                 reads.add(node.attr)
     assert reads <= API_ALLOWED, reads - API_ALLOWED
-    assert API_FUNCTIONS <= reads | {"list_experiments"}   # part 2 adds the past-experiments table
+    assert API_FUNCTIONS <= reads   # every allow-listed function is read somewhere under ui/
 
 
 def test_the_api_client_defines_exactly_the_allow_list():  # FR-056

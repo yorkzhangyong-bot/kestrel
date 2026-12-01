@@ -471,13 +471,13 @@ opens the run beneath; Report and Profile render.
 
 ## Phase 10: Experiments extras (Part 2, FR-057)
 
-- [ ] T042 [P] Write `tests/integration/test_ui_experiments_extras.py` (`FEATURE = "016"`):
+- [x] T042 [P] Write `tests/integration/test_ui_experiments_extras.py` (`FEATURE = "016"`):
       `test_a_running_experiment_shows_its_progress_bar` (`at.progress` value = completed/planned with the
       stub's counts in its text; every existing experiment control still present),
       `test_the_arm_chart_and_past_experiments_follow_the_api` (the chart dataset = confirmed/suspected successes
       per arm with the confirmed and suspected colours; the past-experiments dataframe rows = `list_experiments`
       newest first; a caption when there are none) (016/FR-057, 016/FR-013).
-- [ ] T043 Implement in `screen.render_experiments_page`: `st.progress(completed / planned, text=...)` after
+- [x] T043 Implement in `screen.render_experiments_page`: `st.progress(completed / planned, text=...)` after
       the status line, the arm `st.bar_chart(..., stack=False, color=[confirmed, suspected])` after the metrics,
       the past-experiments table from `api_client.list_experiments()` beneath the result card (016/FR-057). T042
       passes.
