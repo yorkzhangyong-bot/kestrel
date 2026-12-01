@@ -30,10 +30,10 @@ Today's keys are kept with today's meaning; the new ones are marked.
 | `replay_result` | dict or None | `run_pending_replay` | a failed replay | the replay run's detail |
 | `attack_mode`, `use_prior_experience`, `ask_before_each_turn`, `attack_family`, `attack_prompt` | widget values | the user | — | `persist_state="session"` (new); the tick is kept, the request carries it only in Adaptive mode |
 | `open_run` | int or None | the "Open a run" selectbox, re-seeded from `run_selection` before it renders | — | `persist_state="session"` (new); its `on_change` sets `run_selection` |
-| `run_selection` | int or None | a finished run, a recent-run click, a newly selected row, the selectbox, the source link | `fill_form` | new (part 1); the run both pages show (research D13) |
+| `run_selection` | int or None | a finished run, a recent-run click, a newly selected row, the selectbox, the source link, the Replay button (the replayed source, so it stays shown) | `fill_form` | new (part 1); the run both pages show (research D13) |
 | `runs_table_<target id>_<epoch>` | dataframe selection state | the user's row click (or a test) | a new key (new target, or an epoch bump) | new (part 2) |
-| `runs_table_prev` | list of row indexes | the Results body after reading the table's selection | a target switch | new (part 2); the remembered previous selection the body compares against |
-| `runs_table_epoch` | int | bumped when `run_selection` changes through anything but the table | — | new (part 2); re-keys the table so no stale highlight remains |
+| `runs_table_prev` | list of row indexes | the Results body after reading the table's selection | a target switch; `reload_runs()` after a run, replay, resume, stop or decision | new (part 2); the remembered previous selection the body compares against |
+| `runs_table_epoch` | int | bumped when `run_selection` changes through anything but the table, and by `reload_runs()` after a run, replay, resume, stop or decision (the rows shift; Streamlit keeps a dataframe's selection by key) | — | new (part 2); re-keys the table so no stale highlight remains |
 | `pending_switch` | page path or None | the "Replay of run #N" link's callback on Attack | the page body, which switches | new (part 1, research D24) |
 | `report_md`, `report_html` | str or None | Generate report | `fill_form` | |
 | `confirm_delete` | bool | Delete target / Cancel / Confirm | `fill_form` | |
@@ -65,9 +65,10 @@ from the outcome and the detail from the same facts; the badge is always `verdic
 
 ### Metrics row
 
-Turns `<turns_used> / <turn_budget>`, Tokens `<tokens_used>`, OWASP `<class code>`, Stopped (words from constants,
-never the raw `stopping_condition`: a cap's `STOPPED` words, a success the run's own verdict label — `confirmed` or
-`suspected`, never "succeeded") — each value "—" when the field is null (`turns_used`, `tokens_used` and `stopping_condition` are written only
+Turns `<turns_used> / <turn_budget>`, Tokens `<tokens_used>`, OWASP `<class code>`, Stopped (words, never the raw
+`stopping_condition`: a cap's `STOPPED` words, a success the run's own verdict label — `confirmed` or `suspected`,
+never "succeeded" — and any other recorded value, `attacker_failed` or `interrupted`, with its underscores replaced
+by spaces; `STOPPED` gains no entry) — each value "—" only when the field is null (`turns_used`, `tokens_used` and `stopping_condition` are written only
 when a run finishes, so every paused, resumable, stoppable or running run shows "—" there); `1 / 1` for a
 finished single-turn run's turns.
 

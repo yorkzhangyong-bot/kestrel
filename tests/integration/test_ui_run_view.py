@@ -433,6 +433,18 @@ def test_the_metrics_footer_memory_warning_and_log_render(api):  # FR-026
     assert [e for e in at.expander if e.label == "Log"]
 
 
+@pytest.mark.parametrize("condition", ["attacker_failed", "interrupted", "some_future_value"])
+def test_the_stopped_metric_shows_words_for_every_recorded_value(api, condition):  # FR-026, FR-031
+    """A `stopping_condition` that is neither a cap nor a success — `attacker_failed` and `interrupted`, which the
+    API records, or a value this screen does not know yet — reads as its words (the underscores replaced), never
+    "—", which only a null field shows (FR-026; review round 2, finding 2)."""
+    the_run = run(verdict="unclear", judge_used=False, judge_model=None, stopping_condition=condition,
+                  turns=[turn(1, "unclear", None)])
+    values = metric_values(on_attack(api, the_run))
+    assert values["Stopped"] == condition.replace("_", " ")
+    assert values["Stopped"] != screen.METRIC_DASH
+
+
 def test_the_notices_render_as_warnings_only_when_set(api):  # FR-024
     the_run = run(side_channel_notice="<side channel>", override_disarmed_notice="<disarmed>", callback_note="<callback>")
     at = on_attack(api, the_run)

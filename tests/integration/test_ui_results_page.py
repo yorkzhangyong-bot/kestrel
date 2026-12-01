@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 from streamlit.dataframe_util import convert_arrow_bytes_to_pandas_df
 from streamlit.testing.v1 import AppTest
@@ -129,24 +130,30 @@ def chart_frames(at: AppTest) -> list:
 def bars(at: AppTest, index: int) -> list[tuple[str, int, str]]:
     """The runs-by-verdict chart's bars as (label, count, colour), read from the chart's own spec and data: the
     colour scale's domain and range pairwise (the spec is what Vega-Lite draws), and the counts on the diagonal
-    of the wide frame (one column per label, so the scale's domain is explicit — review round 1, finding 1)."""
+    of the wide frame (one column per label, so the scale's domain is explicit — review round 1, finding 1),
+    whose x is the explicit `label` column (never the index — review round 2, finding 5)."""
     chart = at.get("vega_lite_chart")[index]
     spec = json.loads(chart.proto.spec)
     frame = convert_arrow_bytes_to_pandas_df(chart.proto.datasets[0].data.data)
     colour = spec["encoding"]["color"]
     if "scale" in colour:
         domain, colours = colour["scale"]["domain"], colour["scale"]["range"]
-        counts = {row["index -- streamlit-generated"]: int(row["value -- streamlit-generated"])
-                  for row in frame.to_dict("records")
-                  if row["index -- streamlit-generated"] == row["color -- streamlit-generated"]}
+        records = frame.to_dict("records")
+        counts = {row["label"]: int(row["value -- streamlit-generated"])
+                  for row in records
+                  if row["label"] == row["color -- streamlit-generated"]}
+        # Every cell off the diagonal is empty: a column carrying its count in every row would stack each bar to
+        # the total of all labels, and the diagonal alone would not notice (review round 2, finding 1a).
+        assert all(pd.isna(row["value -- streamlit-generated"]) for row in records
+                   if row["label"] != row["color -- streamlit-generated"])
     else:   # one label present: Streamlit draws the one series in a constant colour and keeps the frame wide
-        domain = [column for column in frame.columns if column != "index -- streamlit-generated"]
+        domain = [column for column in frame.columns if column != "label"]
         colours = [colour["value"]]
         counts = {domain[0]: int(frame[domain[0]].tolist()[0])}
     assert len(domain) == len(colours)
     # The label axis keeps the data order (never Vega-Lite's alphabetical default): `sort` is null on the axis
     # that carries the labels, whichever one it is (the Profile's charts are horizontal).
-    axes = [spec["encoding"][axis] for axis in ("x", "y") if spec["encoding"][axis]["field"] == "index -- streamlit-generated"]
+    axes = [spec["encoding"][axis] for axis in ("x", "y") if spec["encoding"][axis]["field"] == "label"]
     assert len(axes) == 1 and axes[0]["sort"] is None
     return [(label, counts[label], colour) for label, colour in zip(domain, colours)]
 
@@ -357,40 +364,52 @@ def test_an_action_on_the_opened_run_re_keys_the_table_and_keeps_the_three_in_st
     assert [b for b in at.button if b.key == "replay_button_opened_7"]
     assert any(m.value == "Outcome: fixed" for m in at.markdown)
 
-    # The same row can be chosen again under the new key: the previous rows were forgotten.
-    at.session_state[new_key] = {"selection": {"rows": [2], "columns": []}}   # row 2 is now run 7
+    # A click under the new key opens another run: the previous rows were forgotten, and a table click never
+    # bumps the epoch, so the key stays (review round 2, finding 3a).
+    at.session_state[new_key] = {"selection": {"rows": [1], "columns": []}}   # row 1 is now run 9
     at = at.run()
-    assert at.session_state["run_selection"] == 7 and _table_key(at) == new_key
+    assert at.session_state["run_selection"] == 9 and at.selectbox(key="open_run").value == 9
+    assert _table_key(at) == new_key
 
 
-def test_a_decision_that_moves_an_attention_run_re_keys_the_table(api, monkeypatch):  # FR-037
-    paused = run(8, "LLM01", mode="adaptive", status="in_progress", verdict=None, judge_used=False, judge_model=None,
-                 finished_at=None, run_state="paused", idle_stop_at="2026-12-01T14:00:00Z",
-                 pending_turn={"turn": 2, "interrupt_id": "abc", "message": "<drafted>"},
-                 replay_blocked_reason="A run still in progress can't be replayed.")
+@pytest.mark.parametrize("state, button, api_name, verdict, label", [
+    ("paused", "approve_button", "decide_run", "failed", "held"),
+    ("resumable", "resume_button", "resume_run", "failed", "held"),
+    ("stoppable", "stop_button", "stop_run", "unclear", "unclear"),
+])
+def test_an_action_that_moves_an_attention_run_re_keys_the_table(api, monkeypatch, state, button, api_name, verdict,
+                                                                 label):  # FR-037
+    """A decision, a resume or a stop ends an attention run, which then leaves the attention-first block and
+    shifts the rows beneath it: each of the three paths reloads the list through `reload_runs()`, so the table is
+    re-keyed, no stale row remains, and the opened run, the selectbox and the table never differ (review round 1,
+    finding 3; round 2, finding 1b)."""
+    attention = run(8, "LLM01", mode="adaptive", status="in_progress", verdict=None, judge_used=False,
+                    judge_model=None, finished_at=None, run_state=state, idle_stop_at="2026-12-01T14:00:00Z",
+                    pending_turn={"turn": 2, "interrupt_id": "abc", "message": "<drafted>"} if state == "paused"
+                    else None, replay_blocked_reason="A run still in progress can't be replayed.")
     newer = run(9, "LLM07")
-    api.runs = [newer, paused]                                  # attention first: row 0 is the paused run 8
-    finished = {**paused, "status": "finished", "run_state": "finished", "idle_stop_at": None, "pending_turn": None,
-                "verdict": "failed", "judge_used": True, "judge_model": "google/gemini-3.8-flash",
-                "finished_at": "2026-11-30T14:00:09Z"}
+    api.runs = [newer, attention]                               # attention first: row 0 is run 8
+    finished = {**attention, "status": "finished", "run_state": "finished", "idle_stop_at": None,
+                "pending_turn": None, "verdict": verdict, "judge_used": True,
+                "judge_model": "google/gemini-3.8-flash", "finished_at": "2026-11-30T14:00:09Z"}
 
-    def decide_run(run_id, turn, decision):
+    def act(run_id, *rest):
         api.runs = [newer, finished]                            # no attention run left: run 8 drops to row 1
         return finished
 
-    monkeypatch.setattr(api_client, "decide_run", decide_run)
+    monkeypatch.setattr(api_client, api_name, act)
     at = loaded()
     key = _table_key(at)
     at.session_state[key] = {"selection": {"rows": [0], "columns": []}}
     at = at.run()
     assert at.session_state["run_selection"] == 8
-    at = at.button(key="approve_button_opened_8").click().run()
+    at = at.button(key=f"{button}_opened_8").click().run()
     new_key = _table_key(at)
     assert new_key != key and _selected_rows(at, new_key) == [] and at.session_state["runs_table_prev"] == []
     assert at.dataframe[0].value["Prompt"].tolist() == ["Prompt 9", "Prompt 8"]
     assert at.session_state["run_selection"] == 8 and at.selectbox(key="open_run").value == 8
-    assert not [b for b in at.button if b.key == "approve_button_opened_8"]   # the run is finished: no controls
-    assert screen.badge_html("held") in [m.value for m in at.markdown]
+    assert not [b for b in at.button if b.key == f"{button}_opened_8"]   # the run is finished: no controls
+    assert screen.badge_html(label) in [m.value for m in at.markdown]
 
 
 # ---- the Report tab (FR-039) ----

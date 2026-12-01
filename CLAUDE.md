@@ -168,9 +168,13 @@ same commit. Before opening any implementation PR, review this file and add anyt
   `streamlit.dataframe_util.convert_arrow_bytes_to_pandas_df` to the exact frame handed to the chart; a
   long-format frame with a colour column of hex strings (`color="colour"`) makes the Vega-Lite colour scale
   range exactly that hex list — but sets **no domain**, so Vega-Lite pairs that range with its alphabetical default
-  domain and every bar takes another label's colour (part-2 review round 1, finding 1): the run-view charts use a
-  wide frame with one column per label and `color=[...]`, `sort=False`, whose scale names its domain, and the
-  tests read the scale's domain and range pairwise, never the data rows alone. The pre-existing UI tests gained only a
+  domain and every bar takes another label's colour (part-2 review round 1, finding 1): the runs-by-verdict charts
+  (Results and Profile) use a wide frame with one column per label, the counts on the diagonal, and `color=[...]`,
+  `sort=False`, whose scale names its domain; the tests read the scale's domain and range pairwise plus the empty
+  cells off the diagonal, never the data rows alone. Every chart passes its x as an explicit column (`x="label"`,
+  the arm chart `x="arm"`, with `x_label=""` for the untitled axis the index gave): a chart that takes its x from
+  the index makes Streamlit reset that index in place, pandas' deprecated `inplace` — one `Pandas4Warning` per
+  render, 199 lines in the offline suite before round 2, finding 5. The pre-existing UI tests gained only a
   `switch_page` each, except two structural assertions the split invalidated (the "Experiments" tab is a page; the
   terms expander is no longer the page's only expander). **Browser suite**: `tests/pages/navigation.ts::openPage`
   clicks the `stSidebarNav` link (accessible name = the page title; material icons are `aria-hidden`) and waits for
@@ -683,7 +687,9 @@ same commit. Before opening any implementation PR, review this file and add anyt
   still in progress. **Run view** (`render_run_view(run, judge, key_prefix)`): the banner row is
   `columns([1, 5, 1])`, the send-failed stop still renders the controls and the Log ahead of it, the metrics row
   shows "—" for null fields and never the raw `stopping_condition` (a cap's `STOPPED` words; a success the run's own
-  label, since the API records `succeeded` for a judge-only success too — review round 1, finding 2), the bubbles are
+  label, since the API records `succeeded` for a judge-only success too — review round 1, finding 2; any other
+  recorded value, `attacker_failed` or `interrupted`, its underscores replaced — `STOPPED` gains no entry, the banners
+  read it as their tail, round 2, finding 2), the bubbles are
   `st.chat_message("attacker"/"agent", avatar=":material/swords:"/
   ":material/smart_toy:")` (`:material/hourglass_top:` for a paused run's pending message), a single-turn run's
   bubbles carry no "Turn N · attacker" caption, and a judge-only success keeps its reason for the "Judge note, not
@@ -693,7 +699,9 @@ same commit. Before opening any implementation PR, review this file and add anyt
   from_table=)` is the one writer (the one exception: `fill_form` clears `run_selection` directly on a target-id
   change, with `open_run` and `runs_table_prev`); anything but the Runs table bumps `runs_table_epoch`, which keys the table
   (`runs_table_<target>_<epoch>`, `on_select="rerun"`, `selection_mode="single-row"`), so no stale highlight
-  survives, and `reload_runs()` — the one path every `run_pending_*` action takes to drop the cached list — bumps
+  survives, and `reload_runs()` — the one path `run_pending_run`, `run_pending_replay`, `run_pending_resume`,
+  `run_pending_stop` and `run_pending_decision` take to drop the cached list (`run_pending_test` and
+  `run_pending_experiment` never touch the runs) — bumps
   it too and forgets `runs_table_prev`, because Streamlit keeps a dataframe's selection by key and a reloaded,
   re-ordered list would otherwise leave the old row index highlighting another run (review round 1, finding 3);
   the body compares the returned rows with `runs_table_prev` and overwrites it on every read; the

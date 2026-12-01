@@ -400,7 +400,7 @@ def test_the_profile_tab_shows_its_states_counts_and_summaries(api):  # FR-014 (
     # scale names the labels explicitly (review round 1, finding 1): one held run here.
     by_verdict = json.loads(at.get("vega_lite_chart")[-1].proto.spec)["encoding"]
     assert by_verdict["color"] == {"value": screen.LABELS["held"][0]}   # one series: a constant colour
-    assert [column for column in frames[-1].columns if column != "index -- streamlit-generated"] == ["held"]
+    assert [column for column in frames[-1].columns if column != "label"] == ["held"]   # x: the label column
     assert [int(v) for v in frames[-1]["held"].tolist()] == [1]
     assert [r["summary"] for r in PROFILE["recent"]] == [c.value for c in at.code if c.value == "held once"]
 

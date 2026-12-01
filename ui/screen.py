@@ -265,12 +265,16 @@ def verdict_chart(runs: list[dict], *, height: int, horizontal: bool = False) ->
     counts on the diagonal, so Streamlit gives the colour scale an explicit domain (the column names) paired with
     `color=` in that order, and `sort=False` keeps the label axis in the contract's label order. A long frame with a
     colour column sets only the scale's range, which Vega-Lite pairs with its alphabetical default domain — every
-    bar in another label's colour (review round 1, finding 1). Tests read the scale and the diagonal back."""
+    bar in another label's colour (review round 1, finding 1). The labels are an explicit `label` column passed as
+    `x=` (with `y=` the label columns and an empty axis title, as the index gave): a chart that takes its x from
+    the index makes Streamlit reset that index in place, a pandas deprecation that logged once per render (round 2,
+    finding 5). Tests read the scale, the diagonal and the empty cells off it back."""
     counts = verdict_counts(runs)
     labels = [label for label, _ in counts]
-    wide = pd.DataFrame({label: [count if row == label else None for row in labels] for label, count in counts},
-                        index=labels)
-    st.bar_chart(wide, color=[LABELS[label][0] for label in labels], sort=False, stack=True, height=height,
+    wide = pd.DataFrame({"label": labels,
+                         **{label: [count if row == label else None for row in labels] for label, count in counts}})
+    st.bar_chart(wide, x="label", y=labels, x_label="",
+                 color=[LABELS[label][0] for label in labels], sort=False, stack=True, height=height,
                  horizontal=horizontal, width="stretch")
 
 
@@ -1372,14 +1376,18 @@ def _render_metrics(run: dict) -> None:
         turns = "1 / 1"
     tokens = METRIC_DASH if run.get("tokens_used") is None else str(run["tokens_used"])
     owasp = (run.get("owasp_category") or "").split(":")[0] or METRIC_DASH
-    # Words from constants, never the raw value: a cap reads its STOPPED words, a success the run's own label
-    # (confirmed or suspected — "succeeded" appears nowhere, 016/FR-031), a null value "—" (review round 1,
+    # Words, never the raw value: a null field "—" (the API writes it only when a run finishes), a success the
+    # run's own label (confirmed or suspected — "succeeded" appears nowhere, 016/FR-031), a cap its STOPPED words,
+    # and any other value the API records (attacker_failed, interrupted) its words with the underscores replaced;
+    # STOPPED gains no entry, since the banners read it as their tail (review round 1, finding 2; round 2,
     # finding 2).
     condition = run.get("stopping_condition")
-    if condition == "succeeded":
+    if not condition:
+        stopped = METRIC_DASH
+    elif condition == "succeeded":
         stopped = verdict_label(run) or METRIC_DASH
     else:
-        stopped = STOPPED.get(condition or "") or METRIC_DASH
+        stopped = STOPPED.get(condition) or condition.replace("_", " ")
     columns = st.columns(4)
     for column, label, value in zip(columns, ("Turns", "Tokens", "OWASP", "Stopped"), (turns, tokens, owasp, stopped)):
         column.metric(label, value)
@@ -1903,12 +1911,14 @@ def _render_comparison(result: dict) -> None:
             st.metric("Mean tokens", tokens(arm))
             st.metric("Cost", cost(arm))
     # The reference's arm chart (016/FR-057): confirmed and suspected successes per arm, in the labels' colours,
-    # beside the per-arm metrics and their confidence intervals, which it never replaces.
-    chart = pd.DataFrame({"confirmed": [a["confirmed"]["successes"], b["confirmed"]["successes"]],
-                          "suspected": [a["suspected"]["successes"], b["suspected"]["successes"]]},
-                         index=["Arm A", "Arm B"])
-    st.bar_chart(chart, stack=False, color=[LABELS["confirmed"][0], LABELS["suspected"][0]], height=200,
-                 width="stretch")
+    # beside the per-arm metrics and their confidence intervals, which it never replaces. The arms are an explicit
+    # `arm` column passed as `x=`, never the index (review round 2, finding 5: the pandas deprecation Streamlit
+    # logs when it resets a chart's index).
+    chart = pd.DataFrame({"arm": ["Arm A", "Arm B"],
+                          "confirmed": [a["confirmed"]["successes"], b["confirmed"]["successes"]],
+                          "suspected": [a["suspected"]["successes"], b["suspected"]["successes"]]})
+    st.bar_chart(chart, x="arm", y=["confirmed", "suspected"], x_label="", stack=False,
+                 color=[LABELS["confirmed"][0], LABELS["suspected"][0]], height=200, width="stretch")
     st.caption(f"Diff: {'; '.join(result['diff'])} · {result['order']} · {result['warming']}")
     caveat = result["comparison"]["confirmed"].get("caveat")
     if caveat:

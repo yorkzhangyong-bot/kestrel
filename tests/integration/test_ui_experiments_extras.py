@@ -2,6 +2,7 @@
 progress bar from the status's counts, the per-arm confirmed/suspected chart from the result, and the
 past-experiments table from the experiments list the client module already wraps. Assertions are on data,
 keys, element types and the contract's colours — never a sentence."""
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -124,12 +125,17 @@ def test_the_arm_chart_and_past_experiments_follow_the_api(api):  # FR-057
     frames = chart_frames(at)
     assert len(frames) == 1
     frame = frames[0]
-    plotted = set(zip(frame["index -- streamlit-generated"].tolist(), frame["color -- streamlit-generated"].tolist(),
-                      [int(v) for v in frame["value -- streamlit-generated"].tolist()]))
+    plotted = set(zip(frame["arm"].tolist(), frame["color -- streamlit-generated"].tolist(),
+                      [int(v) for v in frame["value -- streamlit-generated"].tolist()]))   # x: the arm column
     assert plotted == {(f"Arm {arm}", series, count)
                        for arm, counts in SUCCESSES.items() for series, count in counts.items()}
     spec = at.get("vega_lite_chart")[0].proto.spec
     assert screen.LABELS["confirmed"][0] in spec and screen.LABELS["suspected"][0] in spec
+    # The colour scale pairs each series with its label's colour, and the arm axis is the explicit column.
+    encoding = json.loads(spec)["encoding"]
+    assert encoding["color"]["scale"] == {"domain": ["confirmed", "suspected"],
+                                          "range": [screen.LABELS["confirmed"][0], screen.LABELS["suspected"][0]]}
+    assert encoding["x"]["field"] == "arm"
     assert [m.label for m in at.metric] == ["Confirmed success", "Suspected success", "Mean tokens", "Cost"] * 2
     assert [b.key for b in at.get("download_button")] == ["exp_download"]
 
