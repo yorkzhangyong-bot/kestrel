@@ -484,7 +484,7 @@ opens the run beneath; Report and Profile render.
 
 ## Phase 11: User Story 5, part-2 half — run content never becomes markup; the assertion sweep (P1, Part 2)
 
-- [ ] T044 [P] [US5] The assertion sweep: re-point every pre-existing AppTest assertion part 2's contract changes
+- [x] T044 [P] [US5] The assertion sweep: re-point every pre-existing AppTest assertion part 2's contract changes
       to the contract value and the API-supplied data, never loosening it — `tests/integration/test_ui_attack.py`
       (`test_a_canary_success_is_labelled_confirmed_not_suspected`: the banner row's badge equals the `confirmed`
       badge, the `st.error` value contains the stub's evidence label, and no `suspected` badge is rendered;
@@ -526,7 +526,7 @@ opens the run beneath; Report and Profile render.
       opened run and the Profile summaries → only `text`/`code`; every badge markdown value is one of the eight
       labels; the heat-map and status-bar markdown values contain only escaped forms of the markup fed in
       (016/FR-021, 016/FR-041, 016/FR-042, 016/FR-047, 016/SC-005).
-- [ ] T045 [US5] Make T044 and T032's four-site rule pass: correct any surface in `ui/screen.py` that leaks
+- [x] T045 [US5] Make T044 and T032's four-site rule pass: correct any surface in `ui/screen.py` that leaks
       (016/FR-041, 016/FR-042).
 
 ## Phase 12: Part-2 end-to-end and browser suite
