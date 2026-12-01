@@ -1140,9 +1140,6 @@ def _render_recent_runs(runs: list[dict]) -> None:
 def _render_shown_run(judge: dict, runs: list[dict]) -> None:
     """The right column (016/FR-027): a caption naming the run shown and why, then the run view; with no runs
     today's caption. The detail is the run just acted on when its id matches, else fetched."""
-    if not runs and st.session_state.get("run_result") is None and st.session_state.get("run_selection") is None:
-        st.caption(RUNS_NO_RUNS_CAPTION)
-        return
     shown, reason = resolve_shown_run(runs)
     if shown is None:
         st.caption(RUNS_NO_RUNS_CAPTION)

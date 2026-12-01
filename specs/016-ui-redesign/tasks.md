@@ -636,7 +636,7 @@ opens the run beneath; Report and Profile render.
 - [x] T050 Rewrite `specs/016-ui-redesign/traceability.md` for the whole feature: every FR and SC with its
       tests, each id literal; the justified ids one per line (FR-003, FR-047, FR-048, FR-050, FR-051, FR-052,
       FR-053, FR-054, SC-007, SC-008).
-- [ ] T051 Gate for part 2: `uvx ruff check src ui tests`; `uv run pytest tests/unit tests/integration
+- [x] T051 Gate for part 2: `uvx ruff check src ui tests`; `uv run pytest tests/unit tests/integration
       --cov=src --cov-fail-under=85`; `uv run python scripts/check_traceability.py` with `Spec-PR: #<n>`; open
       the pull request; the coordinator dispatches the generate workflow with `spec_path: specs/016-ui-redesign`,
       reviews its pull request, then heal (016/FR-051, 016/SC-007, 016/SC-008).
