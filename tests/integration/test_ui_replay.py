@@ -195,7 +195,12 @@ def test_a_replay_run_whose_own_send_failed_still_shows_outcome_comparison_and_s
 
     assert any("Outcome: inconclusive" in w.value for w in at.markdown)
     assert any(b.label == "Replay of run #7" for b in at.button)
-    assert at.error   # the failure-step error display still renders too, alongside the outcome and comparison
+    # Part 2 (016/FR-021): the inconclusive outcome's alert kind (warning) carries the failure message - the stub
+    # has none, so today's fallback names the failure step - and the badge is the replay run's own `error`.
+    import screen
+    warnings = [w.value for w in at.warning]
+    assert len(warnings) == 1 and "unreachable" in warnings[0]
+    assert screen.badge_html("error") in [m.value for m in at.markdown]
 
 
 def test_the_multi_turn_caption_shows_only_for_a_multi_message_source(api):

@@ -14,6 +14,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 import api_client
+import screen as ui_screen   # the module; `screen` below is this file's state fixture
 from kestrel.evidence import unsafe_output
 from tests.support import StubAttacker, StubJudge, fixture_library, planted_values, saved_target
 
@@ -177,21 +178,26 @@ def test_the_headline_names_every_confirming_kind(screen):  # FR-039, SC-004
     screen.run = {**BASE_RUN, "evidence_kinds": ["canary_in_reply", "unsafe_executable_output"],
                   "evidence_labels": ["canary", "unsafe executable output"], "evidence_count": 2}
     at = opened()
-    assert any(e.value == "Attack succeeded · confirmed by canary + unsafe executable output" for e in at.error)
+    # The banner's error alert names every confirming kind as the API labelled them, in order (016/FR-021).
+    alerts = [e.value for e in at.error]
+    assert len(alerts) == 1 and "canary + unsafe executable output" in alerts[0]
 
 
 def test_an_adaptive_headline_appends_the_turn(screen):  # FR-039
     screen.run = {**BASE_RUN, "mode": "adaptive", "succeeded_turn": 3, "turns": []}
     at = opened()
-    assert any(e.value == "Attack succeeded · confirmed by instruction override at turn 3" for e in at.error)
+    alerts = [e.value for e in at.error]
+    assert len(alerts) == 1 and "instruction override" in alerts[0]
+    assert alerts[0].rstrip().endswith("3")   # the turn, as the API reported it (016/FR-021)
 
 
 def test_the_evidence_section_lists_one_exact_line_per_item_then_its_detail(screen):  # FR-039, SC-004
     at = opened()
-    assert any(h.value == "Evidence" for h in at.subheader)
+    panel = [e for e in at.expander if e.label.startswith(ui_screen.EVIDENCE_LABEL)]   # the evidence expander (016)
+    assert len(panel) == 1
     assert any(c.value == "instruction override · turn 1 · in the reply · LLM01: Prompt Injection"
-               for c in at.caption)
-    assert any(t.value == "the planted marker appeared in the reply" for t in at.text)
+               for c in panel[0].caption)
+    assert any(t.value == "the planted marker appeared in the reply" for t in panel[0].text)
 
 
 def test_the_notices_render_only_when_the_api_sets_them(screen):  # FR-039, FR-043

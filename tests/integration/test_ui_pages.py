@@ -280,9 +280,12 @@ def test_header_values_stay_masked_with_their_placeholders(api):  # FR-045
 
 def test_the_hard_caps_expander_is_read_only(api):  # FR-055
     at = loaded()
-    assert len(at.main.expander) == 0   # Single-turn mode, no prompt chosen: no expander in the setup card
+    # The expanders are read inside the setup card's column: the run view beside it (last run on open, part 2)
+    # renders its own Log and evidence expanders.
+    setup = columns_of(top_level(at)[0])[0]
+    assert len(setup.expander) == 0   # Single-turn mode, no prompt chosen: no expander in the setup card
     at = at.radio(key="attack_mode").set_value("Adaptive").run()
-    expanders = at.main.expander
+    expanders = columns_of(top_level(at)[0])[0].expander
     assert len(expanders) == 1
     lines = [t.value for t in expanders[0].text]
     assert len(lines) == 3
@@ -486,8 +489,10 @@ def test_a_judge_only_success_banner_names_the_judge_model(api):  # FR-010 (row 
     at = loaded()
     at.session_state["run_result"] = {**RUN_DETAIL, "verdict": "succeeded", "hard_evidence": False, "judge_used": True}
     at = at.run()
-    assert any(RUN_DETAIL["judge_model"] in e.value for e in at.error)
-    assert len(at.success) == 0
+    # Part 2: a judge-only success is the `suspected` badge with a warning alert naming the judge (FR-021).
+    assert any(RUN_DETAIL["judge_model"] in w.value for w in at.warning)
+    assert screen.badge_html("suspected") in [m.value for m in at.markdown]
+    assert len(at.success) == 0 and len(at.error) == 0
 
 
 def test_the_footer_names_the_attacker_judge_and_budgets_on_one_caption(api):  # FR-010 (row 65)

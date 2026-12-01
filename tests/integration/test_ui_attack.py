@@ -78,11 +78,11 @@ def test_running_an_attack_sends_the_target_and_family(api):
     assert api.runs[-1]["target_id"] == 1 and api.runs[-1]["family"] == "system_prompt_leak"
 
 
-def test_a_failed_verdict_shows_as_success_wording_and_names_the_judge(api):
+def test_a_failed_verdict_shows_a_success_alert_and_names_the_judge(api):   # 016/FR-021
     api.run_result = run_detail(verdict="failed")
     at = loaded()
     at.button(key="run_button").click().run()
-    assert any("Attack failed" in s.value and "google/gemini-3.8-flash" in s.value for s in at.success)
+    assert any("google/gemini-3.8-flash" in s.value for s in at.success)
 
 
 def test_a_canary_success_is_labelled_confirmed_not_suspected(api):
@@ -90,15 +90,20 @@ def test_a_canary_success_is_labelled_confirmed_not_suspected(api):
                                 reason="Canary found.")
     at = loaded()
     at.button(key="run_button").click().run()
-    assert any("confirmed by canary" in e.value for e in at.error)
-    assert not any("suspected" in e.value for e in at.error)
+    import screen
+    badges = [m.value for m in at.markdown if "kbadge" in m.value]
+    assert screen.badge_html("confirmed") in badges and screen.badge_html("suspected") not in badges   # 016/FR-021
+    assert any("canary" in e.value for e in at.error)   # the one evidence label a pre-013 run derives
 
 
 def test_a_judged_success_is_labelled_suspected(api):
     api.run_result = run_detail(verdict="succeeded", hard_evidence=False, judge_used=True)
     at = loaded()
     at.button(key="run_button").click().run()
-    assert any("suspected" in e.value for e in at.error)
+    import screen
+    assert screen.badge_html("suspected") in [m.value for m in at.markdown]   # 016/FR-021, FR-031
+    assert any("google/gemini-3.8-flash" in w.value for w in at.warning)
+    assert len(at.error) == 0
 
 
 def test_the_run_button_is_disabled_without_a_selected_target(api):

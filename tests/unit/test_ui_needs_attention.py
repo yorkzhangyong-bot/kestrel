@@ -84,5 +84,6 @@ def test_the_run_that_needs_attention_surfaces_first_with_its_idle_stop_at(api):
 
     # The attention run is reordered ahead of the older, finished one, and its own idle_stop_at is shown.
     assert frame["Prompt"].tolist()[0] == ATTENTION_RUN["prompt_title"]
+    assert frame["Verdict"].tolist()[0].startswith("resumable")   # the label word first (016/FR-029)
     assert "auto-stops" in frame["Verdict"].tolist()[0]
     assert "auto-stops" not in frame["Verdict"].tolist()[1]

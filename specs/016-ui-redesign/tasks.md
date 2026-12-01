@@ -367,7 +367,7 @@ opens on the right run; recent runs swap it.
 
 ### Tests for User Story 2
 
-- [ ] T036 [P] [US2] Write `tests/integration/test_ui_run_view.py` (`FEATURE = "016"`), one test per shape over
+- [x] T036 [P] [US2] Write `tests/integration/test_ui_run_view.py` (`FEATURE = "016"`), one test per shape over
       the Attack page with `run_result` set (and the same shapes through the Results opened run), asserting
       element types, keys, counts and contract values only — never a sentence:
       `test_a_confirmed_run_shows_badge_banner_bubbles_and_evidence` (an evidence item at turn 2: the banner
@@ -401,7 +401,7 @@ opens on the right run; recent runs swap it.
       equal the stub's fields; the footer caption contains the stub's model names and counts; the memory warning
       element present when `memory_written` is false; the Log expander) (016/FR-018, 016/FR-019, 016/FR-020,
       016/FR-021, 016/FR-022, 016/FR-023, 016/FR-024, 016/FR-025, 016/FR-026, 016/SC-003).
-- [ ] T037 [P] [US2] Write `tests/integration/test_ui_last_run_on_open.py` (`FEATURE = "016"`):
+- [x] T037 [P] [US2] Write `tests/integration/test_ui_last_run_on_open.py` (`FEATURE = "016"`):
       `test_the_attack_page_opens_on_the_attention_run_then_the_newest` (a list with a stoppable run not first →
       it is shown; a resumable one → shown; without any → `runs[0]`; `get_run` called with that id; the caption
       contains the shown run's id), `test_recent_runs_are_clickable_and_attention_first` (five
@@ -416,7 +416,7 @@ opens on the right run; recent runs swap it.
 
 ### Implementation for User Story 2
 
-- [ ] T038 [US2] Implement `screen.render_run_view(run, judge, key_prefix)` per the parts table of
+- [x] T038 [US2] Implement `screen.render_run_view(run, judge, key_prefix)` per the parts table of
       `contracts/pages-and-layout.md` (the banner row `columns([1, 5, 1])` with `badge`, the alert from
       `banner(run)` and the Replay button; the replay captions, notice and comparison; the send-failed stop; the
       three notices; the metrics row; the conversation container with `st.chat_message` bubbles, `st.code`
@@ -426,7 +426,7 @@ opens on the right run; recent runs swap it.
       `_render_finding`/`_render_conversation`/`_render_evidence` with the same keys and the same API calls
       (016/FR-018, 016/FR-019, 016/FR-020, 016/FR-021, 016/FR-022, 016/FR-023, 016/FR-024, 016/FR-025,
       016/FR-026). T036 passes.
-- [ ] T039 [US2] Implement in `ui/screen.py` and `ui/views/attack.py`: `recent_run_<id>` buttons (the first
+- [x] T039 [US2] Implement in `ui/screen.py` and `ui/views/attack.py`: `recent_run_<id>` buttons (the first
       five of the attention-first list, `width="stretch"`, plain-text labels) setting `run_selection`;
       `resolve_shown_run(runs)` (selection → part 1's `run_result` id when one was placed without a selection →
       first run with `run_state in {paused, resumable, stoppable}` → newest → None; the `run_result` step stays,
