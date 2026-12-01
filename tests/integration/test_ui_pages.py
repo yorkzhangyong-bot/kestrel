@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from streamlit.dataframe_util import convert_arrow_bytes_to_pandas_df
 from streamlit.proto.TextInput_pb2 import TextInput as TextInputProto
 from streamlit.testing.v1 import AppTest
 
@@ -191,9 +192,11 @@ def test_each_page_has_the_reference_column_layout(api):  # FR-004
     assert [row.type for row in rows] == ["flex_container"] and len(columns_of(rows[0])) == 2
     at = on(at, "results")
     rows = top_level(at)
-    assert [row.type for row in rows] == ["flex_container", "tab_container"]
-    assert len(columns_of(rows[0])) == 4   # today's four cards (part 2 raises this to five and adds the heat-map row)
-    assert [tab.label for tab in rows[1].children.values()] == ["Runs", "Report", "Profile"]
+    # Part 2: the five cards, the two-column heat-map/chart row, then the three tabs.
+    assert [row.type for row in rows] == ["flex_container", "flex_container", "tab_container"]
+    assert len(columns_of(rows[0])) == 5
+    assert len(columns_of(rows[1])) == 2
+    assert [tab.label for tab in rows[2].children.values()] == ["Runs", "Report", "Profile"]
     for page in ("experiments", "targets"):
         at = on(at, page)
         rows = top_level(at)
@@ -251,7 +254,7 @@ def test_the_targets_form_carries_every_field(api):  # FR-011, FR-017
 
 def test_the_results_page_carries_the_cards_and_three_tabs(api):  # FR-014
     at = on(loaded(), "results")
-    assert [m.label for m in at.metric] == ["Runs", "Confirmed", "Suspected", "Last run"]
+    assert [m.label for m in at.metric] == ["Runs", "Confirmed", "Suspected", "Classes tested", "Last run"]
     assert [tab.label for tab in at.tabs] == ["Runs", "Report", "Profile"]
     assert [b for b in at.button if b.key == "generate_report"]
     assert at.dataframe[0].value["Prompt"].tolist() == [RUN["prompt_title"]]
@@ -366,11 +369,14 @@ def test_the_profile_tab_shows_its_states_counts_and_summaries(api):  # FR-014 (
     captions = [c.value for c in at.main.caption]
     assert screen.PROFILE_NO_RUNS_CAPTION not in captions
     assert any(re.search(rf"\b{PROFILE['total_runs']}\b", c) for c in captions)
-    texts = [t.value for t in at.text]
-    for count in PROFILE["by_family"]:
-        assert f"{count['family']}: {count['count']}" in texts
-    for count in PROFILE["by_verdict"]:
-        assert f"{count['verdict']}: {count['count']}" in texts
+    # Part 2 (016/FR-040): the counts are charts - the by-family chart plots the memory records' family counts,
+    # the by-verdict chart the runs list's labels (one held run here); the summaries stay plain code.
+    frames = [convert_arrow_bytes_to_pandas_df(chart.proto.datasets[0].data.data)
+              for chart in at.get("vega_lite_chart")]
+    by_family, by_verdict = frames[-2], frames[-1]
+    assert list(zip(by_family["family"].tolist(), [int(v) for v in by_family["count"].tolist()])) == \
+        [(count["family"], count["count"]) for count in PROFILE["by_family"]]
+    assert list(zip(by_verdict["label"].tolist(), [int(v) for v in by_verdict["count"].tolist()])) == [("held", 1)]
     assert [r["summary"] for r in PROFILE["recent"]] == [c.value for c in at.code if c.value == "held once"]
 
 

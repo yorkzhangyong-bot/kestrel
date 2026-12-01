@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from streamlit.dataframe_util import convert_arrow_bytes_to_pandas_df
 from streamlit.testing.v1 import AppTest
 
 import api_client
@@ -78,6 +79,9 @@ def test_a_run_not_written_back_shows_a_warning(api):
 
 def test_the_profile_shows_counts_and_recent_summaries(api):
     at = loaded().switch_page("views/results.py").run()
-    texts = [t.value for t in at.text] + [c.value for c in at.code] + [c.value for c in at.caption]
-    blob = " ".join(texts)
-    assert "system_prompt_leak" in blob and "held both times" in blob   # FR-022
+    # The family count is the by-family chart's data (feature 016 draws the counts as charts), the summary code.
+    frames = [convert_arrow_bytes_to_pandas_df(chart.proto.datasets[0].data.data)
+              for chart in at.get("vega_lite_chart")]
+    assert any("family" in frame.columns and frame["family"].tolist() == ["system_prompt_leak"]
+               and [int(v) for v in frame["count"].tolist()] == [2] for frame in frames)
+    assert "held both times" in [c.value for c in at.code]   # FR-022

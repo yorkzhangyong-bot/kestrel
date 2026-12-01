@@ -444,7 +444,7 @@ opens on the right run; recent runs swap it.
 **Independent Test**: a mixed run list produces the contract's cards, tiles, chart data and table; a row click
 opens the run beneath; Report and Profile render.
 
-- [ ] T040 [P] [US4] Write `tests/integration/test_ui_results_page.py` (`FEATURE = "016"`), asserting data and
+- [x] T040 [P] [US4] Write `tests/integration/test_ui_results_page.py` (`FEATURE = "016"`), asserting data and
       contract values only: `test_the_cards_heat_map_and_chart_follow_the_run_list` (five metrics; the heat-map
       markdown contains ten tiles with the static codes and names and the states of `tile_states`:
       confirmed/suspected/held/unclear/error/not tested for family classes; for LLM05 each of confirmed via
@@ -459,7 +459,7 @@ opens the run beneath; Report and Profile render.
       counts; the by-verdict chart dataset equals the label counts over the non-replay runs; summaries in
       `st.code`; today's empty states) (016/FR-034, 016/FR-035, 016/FR-036, 016/FR-037, 016/FR-038, 016/FR-039,
       016/FR-040, 016/SC-009).
-- [ ] T041 [US4] Implement in `ui/screen.py` and `ui/views/results.py`: `tile_states(runs)` (family rule and
+- [x] T041 [US4] Implement in `ui/screen.py` and `ui/views/results.py`: `tile_states(runs)` (family rule and
       the LLM05 detector rule of `contracts/verdict-labels.md`, over `mode != "replay" and run_state ==
       "finished"`), `heat_map(states)` (the escaped `div.kgrid`), `classes_tested`, the five cards, the
       by-verdict chart (a long-format frame with a colour column, non-replay runs), the Runs table with

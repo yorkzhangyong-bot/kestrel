@@ -192,7 +192,7 @@ def badge(label: str) -> None:
     st.markdown(badge_html(label), unsafe_allow_html=True)
 
 
-def heat_map(states: list[tuple[str, str, str]]) -> None:
+def heat_map_html(states: list[tuple[str, str, str]]) -> str:
     """The reference's `div.kgrid` of ten `div.ktile` (016/FR-035, FR-042): the class code and name from the
     static table and the tile's state, every value escaped; the colours are the contract's label pairs, the
     neutral pair for "not tested" and "see report". Nothing run-derived comes near it."""
@@ -201,7 +201,71 @@ def heat_map(states: list[tuple[str, str, str]]) -> None:
         background, text = LABELS.get(state, NEUTRAL_TILE)
         tiles.append(f'<div class="ktile" style="background:{background};color:{text}"><b>{_escape(code)}</b>'
                      f'{_escape(name)}<br><span>{_escape(state)}</span></div>')
-    st.markdown(f'<div class="kgrid">{"".join(tiles)}</div>', unsafe_allow_html=True)
+    return f'<div class="kgrid">{"".join(tiles)}</div>'
+
+
+def heat_map(states: list[tuple[str, str, str]]) -> None:
+    """The one HTML site for the heat map (contracts/safety.md)."""
+    st.markdown(heat_map_html(states), unsafe_allow_html=True)
+
+
+def _reported_runs(runs: list[dict]) -> list[dict]:
+    """The runs the report covers (016/FR-038): finished, non-replay — the report's own filter."""
+    return [r for r in runs if r.get("mode") != "replay" and _run_state(r) == "finished"]
+
+
+def _detector_state(finished: list[dict]) -> str:
+    """The LLM05 tile mirrors the report's detector row (016/FR-038, owner decision), as far as the runs list
+    allows: confirmed when any run carries the unsafe-output kind; else held when at least one run provably
+    received a reply (the judge ran, evidence was recorded, or a verdict was decided); else not tested when
+    there are no runs or every run provably received none (a single-turn send failure); else "see report" —
+    the list cannot tell, and the tile never guesses."""
+    if any(UNSAFE_OUTPUT_KIND in (r.get("evidence_kinds") or []) for r in finished):
+        return "confirmed"
+    if any(r.get("judge_used") or (r.get("evidence_kinds") or []) or r.get("verdict") in ("succeeded", "failed")
+           for r in finished):
+        return "held"
+    if all(r.get("mode", "single_turn") == "single_turn" and r.get("failure_step") for r in finished):
+        return NOT_TESTED
+    return SEE_REPORT
+
+
+def tile_states(runs: list[dict]) -> list[tuple[str, str, str]]:
+    """Every tile's state over the finished, non-replay runs (016/FR-035, FR-038): a family tile is the first
+    that applies among its class's runs — confirmed, suspected, held, unclear, error — or not tested; the LLM05
+    tile follows the detector rule. Runs still in progress never change a tile."""
+    finished = _reported_runs(runs)
+    states = []
+    for code, name in OWASP_CLASSES:
+        if code == "LLM05":
+            state = _detector_state(finished)
+        else:
+            labels = {verdict_label(r) for r in finished if r.get("owasp_category") == f"{code}: {name}"}
+            state = next((s for s in ("confirmed", "suspected", "held", "unclear", "error") if s in labels),
+                         NOT_TESTED)
+        states.append((code, name, state))
+    return states
+
+
+def classes_tested(states: list[tuple[str, str, str]]) -> int:
+    """"Classes tested" counts the tiles that are not "not tested" (a "see report" tile counts as tested)."""
+    return sum(1 for _, _, state in states if state != NOT_TESTED)
+
+
+def verdict_counts(runs: list[dict]) -> list[tuple[str, int]]:
+    """One bar per label present among the target's non-replay runs, in the table's label order (016/FR-036,
+    FR-040): replays and runs with no label never count."""
+    labels = [verdict_label(r) for r in runs if r.get("mode") != "replay"]
+    return [(label, labels.count(label)) for label in LABELS if label in labels]
+
+
+def verdict_chart(runs: list[dict], *, height: int, horizontal: bool = False) -> None:
+    """The runs-by-verdict bar chart (016/FR-036, FR-040; research D4): a long-format frame with a colour
+    column of the labels' hex pairs, which tests read back from the chart's own dataset."""
+    counts = verdict_counts(runs)
+    frame = pd.DataFrame({"label": [label for label, _ in counts], "count": [count for _, count in counts],
+                          "colour": [LABELS[label][0] for label, _ in counts]})
+    st.bar_chart(frame, x="label", y="count", color="colour", height=height, horizontal=horizontal, width="stretch")
 
 
 def _stamp(value: str) -> str:
@@ -1577,10 +1641,20 @@ def render_profile() -> None:
         st.caption(PROFILE_NO_RUNS_CAPTION)
         return
     st.caption(f"{profile['total_runs']} run(s) recorded")
-    for family_count in profile.get("by_family", []):
-        st.text(f"{family_count['family']}: {family_count['count']}")
-    for verdict_count in profile.get("by_verdict", []):
-        st.text(f"{verdict_count['verdict']}: {verdict_count['count']}")
+    family_col, verdict_col = st.columns(2)
+    with family_col:
+        st.caption("By family")
+        counts = profile.get("by_family", [])
+        if counts:
+            frame = pd.DataFrame({"family": [c["family"] for c in counts], "count": [c["count"] for c in counts]})
+            st.bar_chart(frame, x="family", y="count", color=LABELS["confirmed"][0], height=180, horizontal=True,
+                         width="stretch")
+    with verdict_col:
+        # The runs list's labels, not the memory records' raw verdicts, which carry no hard-evidence split and
+        # could never read "confirmed" or "suspected" (016/FR-040, owner decision; research D26).
+        st.caption("By verdict")
+        verdict_chart(load_runs(target_id), height=180, horizontal=True)
+    st.caption("Recent memory")
     for record in profile.get("recent", []):
         st.code(record["summary"], language=None, wrap_lines=True)
 
@@ -1614,29 +1688,41 @@ def render_report() -> None:
         st.markdown(report_md, unsafe_allow_html=False)
 
 
-def render_metrics(target_id: int | None) -> None:
-    """Headline metric cards for the selected target (FR-028): runs, confirmed, suspected, and the last run."""
-    labels = ["Runs", "Confirmed", "Suspected", "Last run"]
-    cols = st.columns(4)
+def render_metrics(target_id: int | None, runs: list[dict], states: list[tuple[str, str, str]]) -> None:
+    """The five headline cards (FR-028; 016/FR-034): runs, confirmed, suspected, classes tested and the last run;
+    dashes with no target."""
+    labels = ["Runs", "Confirmed", "Suspected", "Classes tested", "Last run"]
+    cols = st.columns(5)
     if target_id is None:
         for col, label in zip(cols, labels):
             col.metric(label, "—")
         return
-    runs = load_runs(target_id)
     # feature 012: `finding` (server-computed: succeeded and not a replay) together with hard_evidence, never a
     # mode check of the UI's own - one boolean alone cannot drive two cards (FR-027, FR-042).
     confirmed = sum(1 for r in runs if r.get("finding") and r.get("hard_evidence"))
     suspected = sum(1 for r in runs if r.get("finding") and not r.get("hard_evidence"))
     last = runs[0]["started_at"][:16].replace("T", " ") if runs else "—"
-    for col, label, value in zip(cols, labels, [len(runs), confirmed, suspected, last]):
+    tested = f"{classes_tested(states)} / {len(OWASP_CLASSES)}"
+    for col, label, value in zip(cols, labels, [len(runs), confirmed, suspected, tested, last]):
         col.metric(label, value)
 
 
 def render_results_page(config: dict) -> None:
-    """The Results page (016/FR-014): the headline cards, then the Runs, Report and Profile tabs; the runners for
-    the controls the opened run owns come after the tabs."""
+    """The Results page (016/FR-014, FR-034 to FR-036): the five cards, the OWASP heat map beside the
+    runs-by-verdict chart, then the Runs, Report and Profile tabs; the runners for the controls the opened run
+    owns come after the tabs."""
     render_page_top()
-    render_metrics(loaded_id())
+    target_id = loaded_id()
+    runs = load_runs(target_id) if target_id is not None else []
+    states = tile_states(runs)
+    render_metrics(target_id, runs, states)
+    grid_col, chart_col = st.columns([3, 2], gap="medium")
+    with grid_col:
+        st.markdown("**:material/grid_view: OWASP LLM Top 10 coverage**")
+        heat_map(states)
+    with chart_col:
+        st.markdown("**:material/bar_chart: Runs by verdict**")
+        verdict_chart(runs, height=170)
     tab_runs, tab_report, tab_profile = st.tabs(["Runs", "Report", "Profile"])
     with tab_runs:
         render_runs(config)
