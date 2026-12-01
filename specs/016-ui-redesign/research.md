@@ -74,7 +74,10 @@ with `st.session_state["runs_table_prev"]`; a non-empty row list that differs fr
 included** (the reviewer's `probe_precedence`: without that, the same row cannot be selected again after an
 epoch bump, since the previous rows would still equal it). `epoch` (`st.session_state["runs_table_epoch"]`) is
 bumped whenever `run_selection` changes through any other control (the selectbox, a recent-run button, the Attack
-page, the source link), so the table re-renders under a new key with no stale highlight; a test that injects a
+page, the source link), and by `reload_runs()` whenever an action reloads the list (a run, a replay, a resume, a
+stop, a decision: the rows shift, and Streamlit keeps a dataframe's selection by key, so a kept key would highlight
+whichever run slid into the old index — review round 1, finding 3), so the table re-renders under a new key with no
+stale highlight; a test that injects a
 selection must use the live key (`runs_table_<target>_<epoch>` after the bumps so far); a new target id starts
 unselected without the application writing to a widget key.
 

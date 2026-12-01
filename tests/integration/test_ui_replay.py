@@ -220,8 +220,10 @@ def test_the_comparison_cells_are_labels(api):   # 016/FR-023, 016/FR-029, 016/F
     """The Verdict row reads each side's label from that side's verdict and hard-evidence flag; a Turn row reads
     `turn_label` of each side from the comparison's per-turn verdict plus that side's own evidence items at that
     turn (the source's from its own detail, the replay's from the replay run's); an unsent turn reads "not sent"
-    and a null verdict with no item "—" (016/contracts/verdict-labels.md). The two sides differ in every row, so
-    swapped sides could not pass."""
+    and a null verdict with no item "—" (016/contracts/verdict-labels.md). Every Turn row's two cells differ,
+    so swapped turn cells could not pass; the Verdict and Hard evidence rows agree here (both sides confirmed with
+    hard evidence), and the second scenario tells those sides apart (a null source verdict against the replay's
+    label)."""
     import screen
     item = {"kind": "canary_in_reply", "label": "canary", "turn": 1, "location": "reply",
             "location_label": "in the reply", "owasp_category": "LLM07: System Prompt Leakage", "detail": "<d>",
