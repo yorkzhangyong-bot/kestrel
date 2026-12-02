@@ -22,6 +22,7 @@ export class RedesignApp extends KestrelApp {
   readonly heatMapTiles: Locator;
   readonly charts: Locator;
   readonly experimentsMode: Locator;
+  readonly experimentTargetSelect: Locator;
 
   constructor(readonly screen: Page) {
     super(screen);
@@ -41,6 +42,21 @@ export class RedesignApp extends KestrelApp {
     this.charts = screen.getByTestId('stVegaLiteChart');
     // The Experiments card's mode radio group is keyed `exp_mode`; the key lands on the widget's container.
     this.experimentsMode = screen.locator('.st-key-exp_mode');
+    this.experimentTargetSelect = screen.getByRole('combobox', { name: 'Experiment target', exact: true });
+  }
+
+  /**
+   * Open the Experiments page's target selectbox, read its visible option labels, then close it again. It is the
+   * same BaseWeb combobox as the sidebar picker, so it needs the same click + ArrowDown to expand.
+   */
+  async experimentTargetOptions(): Promise<string[]> {
+    await this.experimentTargetSelect.click();
+    await this.experimentTargetSelect.press('ArrowDown');
+    await expect(this.screen.getByRole('option').first()).toBeVisible();
+    const labels = await this.screen.getByRole('option').allInnerTexts();
+    await this.screen.keyboard.press('Escape');
+    await expect(this.screen.getByRole('listbox')).toHaveCount(0);
+    return labels;
   }
 
   /** One headline metric card's value, located by its label. */
