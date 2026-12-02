@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import uuid
 from decimal import Decimal
 from pathlib import Path
@@ -64,6 +65,166 @@ ASK_BEFORE_EACH_TURN_CAPTION = ("On: the run pauses before sending each attacker
 NO_REPLY_PLACEHOLDER = "(no reply)"
 EMPTY_REPLY_CAPTION = "(empty reply)"
 ATTENTION_STATES = ("paused", "resumable", "stoppable")   # the runs whose idle-stop time is set (feature 014)
+
+# --- The gate (feature 017): the login page, the no-access page, and the identity read on every hosted run ------
+
+LOGIN_TAGLINE = "Red-team console for AI agents"
+LOGIN_CONFIG_ERROR = ("Sign-in isn't configured. Ask an administrator to set up the [auth] section of "
+                     "the console's secrets file (see docs/auth-setup.md).")
+NO_ACCESS_MESSAGE = "This account has no access to Kestrel. Contact an administrator."
+CONFIG_ERROR_WRONG_MODE = ("Configuration error: the API is running in local mode, but this console is hosted. "
+                          "Set KESTREL_MODE=hosted on the API, or KESTREL_MODE=local on this console.")
+# The three session keys the gate owns (data-model.md): never a widget key (FR-052, test_ui_safety.py).
+_GATE_CACHE_KEYS = ("targets", "runs", "loaded_target", "identity")
+
+
+def login_required() -> bool:
+    """The console's own KESTREL_MODE (owner, Clarifications): unset means hosted, exactly like the API."""
+    return (os.environ.get("KESTREL_MODE") or "").strip().lower() != "local"
+
+
+def demo_enabled() -> bool:
+    return (os.environ.get("KESTREL_DEMO_ENABLED") or "").strip().lower() == "on"
+
+
+def signed_in() -> bool:
+    """A demo session, or a provider sign-in (research D3 fact 1: `is_logged_in` is absent, not False, before one)."""
+    if st.session_state.get("demo_session"):
+        return True
+    return bool(getattr(st.user, "is_logged_in", False))
+
+
+def usable_email() -> str | None:
+    """FR-009: the email claim, plain ASCII (it must travel in a request header), with `email_verified` absent,
+    the boolean True, or the string "true" in any letter case; any other present value refuses."""
+    if st.session_state.get("demo_session"):
+        return st.session_state.get("user_email")
+    email = getattr(st.user, "email", None)
+    if not email or not str(email).isascii():
+        return None
+    verified = getattr(st.user, "email_verified", None)
+    if verified is not None and verified is not True and str(verified).strip().lower() != "true":
+        return None
+    return str(email).strip()
+
+
+def _start_sign_in() -> None:
+    """Sign in button callback (FR-012): no provider name, so another OpenID Connect provider works by changing
+    only the secrets file. A sign-in that cannot start shows the configuration error instead of a stack trace
+    (FR-016); the login page stays usable."""
+    from streamlit.errors import StreamlitAuthError, StreamlitMissingAuthlibError
+    try:
+        st.login()
+    except (StreamlitAuthError, StreamlitMissingAuthlibError):
+        st.session_state["login_error"] = LOGIN_CONFIG_ERROR
+
+
+def _start_demo() -> None:
+    """Try the demo button callback (FR-032): signs the visitor in as the demo user without the provider or the
+    API; the API decides whether this identity is allowed on the very next request."""
+    st.session_state["demo_session"] = True
+    st.session_state["user_email"] = (os.environ.get("KESTREL_DEMO_EMAIL") or "").strip()
+
+
+def render_login_page() -> None:
+    """FR-011: a centred, bordered card; nothing else of the application renders. No API call is made here."""
+    _, mid, _ = st.columns([1, 1.2, 1])
+    with mid:
+        with st.container(border=True):
+            if LOGO.exists():
+                st.image(str(LOGO), width=72, alt="Kestrel logo")
+            st.title(APP_TITLE)
+            st.caption(LOGIN_TAGLINE)
+            st.button("Sign in", key="sign_in_button", type="primary", on_click=_start_sign_in)
+            if demo_enabled():
+                st.button("Try the demo", key="demo_button", on_click=_start_demo)
+            if st.session_state.get("login_error"):
+                st.error(st.session_state["login_error"])
+
+
+def render_no_access_page() -> None:
+    """FR-008, FR-009, FR-010: a short message and Log out; nothing else."""
+    st.warning(NO_ACCESS_MESSAGE)
+    st.button("Log out", key="logout_button", on_click=sign_out)
+
+
+def _drop_cached_state() -> None:
+    for key in _GATE_CACHE_KEYS:
+        st.session_state[key] = None
+
+
+def refuse_access() -> None:
+    """FR-019: a `403 no_access` from any API call other than the gate's own `load_identity` (which renders the
+    no-access page directly, since it always runs before the sidebar) drops the cached state and starts a fresh
+    run - whatever already rendered earlier in this exact run (the sidebar, in particular) cannot be undone any
+    other way. Called from `api_message`, so every existing error-handling call site gets this for free."""
+    _drop_cached_state()
+    st.rerun()
+
+
+def render_config_error_page() -> None:
+    st.error(CONFIG_ERROR_WRONG_MODE)
+
+
+def _render_gate_page(page) -> None:
+    """One hidden, single-page navigation (research D4): the frontend keeps the last navigation it was sent, so
+    every gate page - login, no-access, the configuration error - renders through this, never a bare `st.stop()`
+    before a navigation call, or a prior run's sidebar links would stay in place."""
+    st.navigation([st.Page(page, title="Gate")], position="hidden").run()
+
+
+def load_identity() -> dict | None:
+    """FR-019: read on every hosted script run (and in local mode too, so the role mirroring has one code path,
+    D4); the session key `identity` holds only the latest answer, never a cache that outlives a render."""
+    try:
+        identity = api_client.get_me()
+    except api_client.ApiError as error:
+        body = error.body.get("error") or {}
+        if error.status == 403 and body.get("code") == "no_access":
+            _drop_cached_state()
+            _render_gate_page(render_no_access_page)
+            st.stop()
+            return None
+        st.error(api_message(error))
+        st.stop()
+        return None
+    if login_required() and identity.get("mode") == "local":
+        # FR-052: a hosted console never trusts a local-mode API, which would grant every sign-in the admin role.
+        # Local mode's own identity.get("mode") is "local" too, of course - that branch never reaches here.
+        _render_gate_page(render_config_error_page)
+        st.stop()
+        return None
+    st.session_state["identity"] = identity
+    return identity
+
+
+def sign_out() -> None:
+    """FR-018: a demo session clears its own session state; a provider session calls `st.logout()`, which ends the
+    session and runs the provider's sign-out when it offers one (the provider's allowed logout URL is the
+    console's `redirect_uri`, so the browser returns to the login card)."""
+    if st.session_state.get("demo_session"):
+        st.session_state.clear()
+    else:
+        st.logout()
+
+
+def run_gate() -> None:
+    """The whole gate (D4): hosted mode renders the login or no-access page and stops before anything else; local
+    mode and an allowed hosted sign-in both reach `load_identity()`, so the role mirroring reads one code path.
+    One `st.navigation(...)` call either way (never a bare `st.stop()` before it): the frontend keeps the last
+    navigation it was sent, so a run that skipped it would leave the previous run's sidebar links in place."""
+    if login_required():
+        if not signed_in():
+            _render_gate_page(render_login_page)
+            st.stop()
+            return
+        email = usable_email()
+        if email is None:
+            _render_gate_page(render_no_access_page)
+            st.stop()
+            return
+        st.session_state["user_email"] = email
+    load_identity()   # may itself render the no-access or configuration-error page and stop (local mode: never)
 
 # The reference design's style block (docs/ui/mockup.py), character for character (016/FR-002, SC-002). Static:
 # no value from a target, a run or the configuration ever enters it.
@@ -333,7 +494,13 @@ def banner(run: dict, judge: dict | None = None) -> tuple[str | None, str, str]:
 
 
 def api_message(error: api_client.ApiError) -> str:
-    return (error.body.get("error") or {}).get("message") or "Kestrel's API answered with an error."
+    """FR-019: a `403 no_access` found here - on any later API call, after the gate's own `load_identity` already
+    let this run through - drops the cached state and starts over, so every existing caller of this function gets
+    the "no cache that outlives a removal" rule for free, with no change of its own."""
+    body = error.body.get("error") or {}
+    if error.status == 403 and body.get("code") == "no_access":
+        refuse_access()
+    return body.get("message") or "Kestrel's API answered with an error."
 
 
 def errors_from(error: api_client.ApiError, default_field: str) -> dict[str, str]:
@@ -897,13 +1064,18 @@ def render_picker(targets: list[dict]) -> None:
 
 
 def render_sidebar(config: dict, targets: list[dict]) -> None:
-    """The sidebar every page shares (016/FR-006): the logo, the title and tagline, the target picker, the
-    attacker, judge and mode captions and the prompt versions — no form field."""
+    """The sidebar every page shares (016/FR-006): the logo, the title and tagline, the signed-in email and Log
+    out in hosted mode (feature 017, FR-017 - absent in local mode, where `user_email` is never set), the target
+    picker, the attacker, judge and mode captions and the prompt versions — no form field."""
     with st.sidebar:
         if LOGO.exists():
             st.image(str(LOGO), width=72, alt="Kestrel logo")
         st.title(APP_TITLE)
         st.caption(TAGLINE)
+        email = st.session_state.get("user_email")
+        if email:
+            st.text(email)   # a name may contain markup: plain text, never markdown
+            st.button("Log out", key="logout_button", on_click=sign_out)
         render_picker(targets)
         attacker = config.get("attacker") or {}
         if attacker.get("configured"):

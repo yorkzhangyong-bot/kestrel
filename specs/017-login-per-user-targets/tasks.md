@@ -213,13 +213,13 @@ and the identity endpoint, the console's identity header.
       stays, now reached as an allowed identity). No other pre-existing test changes for the identity rule
       (017/FR-044, 017/SC-004). `tests/integration/test_api_token.py`, `test_api_base.py`,
       `test_api_connection_tests.py` and `test_run_log_api.py` pass.
-- [ ] T015 [P] Write `tests/unit/test_api_client_identity.py` (`FEATURE = "017"`): with `KESTREL_API_TOKEN` set
+- [x] T015 [P] Write `tests/unit/test_api_client_identity.py` (`FEATURE = "017"`): with `KESTREL_API_TOKEN` set
       and `st.session_state["user_email"]` unset, `api_client._headers()` carries only `X-Kestrel-Token`; with
       the key set (through a `ScriptRunContext`-free call the fixture arranges by monkeypatching
       `api_client._session_email` to return the value — the seam T016 adds), it carries `X-Kestrel-User` with
       that exact value; `api_client.get_me()` requests `GET /api/me` with both headers (an `httpx.MockTransport`
       like `tests/unit/test_api_client_run_log.py`) (017/FR-002). Fails before T016.
-- [ ] T016 Add `get_me()` and the identity header to `ui/api_client.py`: `_session_email()` reads
+- [x] T016 Add `get_me()` and the identity header to `ui/api_client.py`: `_session_email()` reads
       `st.session_state.get("user_email")` through a lazy `import streamlit` (returns `None` outside a context,
       research D3 fact 6); `_headers()` adds `X-Kestrel-User` when it is non-empty (017/FR-002). Add to
       `tests/conftest.py` the autouse offline stub `api_client.get_me` returning the local-admin identity of
@@ -242,7 +242,7 @@ run.
 **Independent Test**: `tests/integration/test_ui_login_gate.py` drives every sign-in state with injected claims
 and a stubbed identity endpoint; no provider, no API.
 
-- [ ] T017 [US1] Write `tests/integration/test_ui_login_gate.py` (`FEATURE = "017"`), each test running
+- [x] T017 [US1] Write `tests/integration/test_ui_login_gate.py` (`FEATURE = "017"`), each test running
       `AppTest.from_file("ui/app.py")` with the `signed_in` fixture, every element count scoped to `at.main`:
       (a) hosted, no claims → `at.main` holds exactly one `image`, one `title`, one `caption`, one `button` with
       key `sign_in_button` and no other widget; `at.sidebar` has no children; no `api_client` function was called
@@ -271,7 +271,7 @@ and a stubbed identity endpoint; no provider, no API.
       both runs, and no dataframe, status bar or run view renders any more (017/FR-019); (k) hosted, `get_me`
       answering a body with `"mode": "local"` → one `st.error` (the configuration error) and nothing else in
       `at.main` (017/FR-052). Fails before T018.
-- [ ] T018 [US1] Implement the gate in `ui/screen.py` and `ui/app.py` per research D4 and contracts/console.md:
+- [x] T018 [US1] Implement the gate in `ui/screen.py` and `ui/app.py` per research D4 and contracts/console.md:
       `login_required()`, `demo_enabled()`, `signed_in()`, `usable_email()` (the email claim, plain ASCII,
       `email_verified` absent, `True` or the string `"true"` in any case), `render_login_page()` (the centred
       card: logo, title, tagline, `sign_in_button`, `demo_button` when the demo is on; `st.login()` wrapped to

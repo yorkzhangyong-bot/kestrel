@@ -277,3 +277,19 @@ def _offline_run_detail_and_experiments(request, monkeypatch):
     import api_client
     monkeypatch.setattr(api_client, "get_run", offline_run_detail)
     monkeypatch.setattr(api_client, "list_experiments", lambda: [])
+
+
+OFFLINE_LOCAL_IDENTITY = {"mode": "local", "email": None, "role": "admin", "can_manage_targets": True,
+                         "can_test_connections": True, "can_run_experiments": True, "demo": None}
+
+
+@pytest.fixture(autouse=True)
+def _offline_identity(request, monkeypatch):
+    """Feature 017 (review finding 17a): the gate reads GET /api/me on every hosted script run; a console test
+    that does not stub it would otherwise call a real API. Defaults to the local admin identity, like every other
+    offline stub here; `tests/integration/test_ui_login_gate.py` and friends set their own role-specific stub (its
+    fixture runs after this autouse one and wins). e2e tests use the real API."""
+    if request.node.get_closest_marker("e2e"):
+        return
+    import api_client
+    monkeypatch.setattr(api_client, "get_me", lambda: dict(OFFLINE_LOCAL_IDENTITY))
