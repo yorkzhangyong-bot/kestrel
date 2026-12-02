@@ -481,27 +481,27 @@ browser suite are untouched; one e2e on the demo path.
 **Independent Test**: the three integration files below, the script test, the e2e, and the unchanged
 pre-existing suites.
 
-- [ ] T030 [P] [US5] Write `tests/integration/test_api_background_no_identity.py` (`FEATURE = "017"`): over a
+- [x] T030 [P] [US5] Write `tests/integration/test_api_background_no_identity.py` (`FEATURE = "017"`): over a
       hosted app with an injectable clock (the `tests/integration/test_idle_auto_stop.py` pattern), a paused
       adaptive run of user A's target idle past the window is stopped by `check_idle_runs` with no identity
       involved (the lease, the stop and the `run.end` line as today); the start-up sweep of a second app over
       the same database classifies A's interrupted run as today; `finish_api_run` writes back for the run
       regardless of owner (the `SpyExperienceStore` records it) (017/FR-038). Fails only if T020/T025 broke a
       background path; keep it as the guard.
-- [ ] T031 [P] [US5] Write `tests/integration/test_identity_no_leak.py` (`FEATURE = "017"`): run, under three
+- [x] T031 [P] [US5] Write `tests/integration/test_identity_no_leak.py` (`FEATURE = "017"`): run, under three
       identities with distinctive mixed-case emails, a single-turn run, a replay, both report formats, a
       write-back (`SpyExperienceStore`), a refusal of each kind and a `GET /api/runs/{id}/log`; count each
       normalised and raw email in `json_log.text()`, in every served log body, in both report texts, in the
       spy's documents and metadata, and in every `model_transport` request body: zero occurrences everywhere
       (017/FR-040, 017/SC-005).
-- [ ] T032 [P] [US5] Extend `tests/unit/test_check_replay_script.py` with scoped tokens (the file keeps
+- [x] T032 [P] [US5] Extend `tests/unit/test_check_replay_script.py` with scoped tokens (the file keeps
       `FEATURE = "012"`): `headers()` carries `X-Kestrel-User` from `KESTREL_CI_USER` when set, else the first
       entry of `KESTREL_ADMIN_EMAILS` (`"  Admin@Example.TEST , other@example.test"` → `"Admin@Example.TEST"`,
       stripped, case kept), else no such header; `check()` sends it on both requests (the transport's recorded
       request headers); a 401 or 403 from the API → exit 3 (017/FR-039). Fails before T033.
-- [ ] T033 [US5] Implement the identity header in `scripts/check_replay.py` (`headers()`, the docstring's
+- [x] T033 [US5] Implement the identity header in `scripts/check_replay.py` (`headers()`, the docstring's
       variable list) (017/FR-039). T032 passes.
-- [ ] T034 [P] [US5] Set `KESTREL_MODE: "local"` on the Streamlit server's `env` in `playwright.config.ts` and run
+- [x] T034 [P] [US5] Set `KESTREL_MODE: "local"` on the Streamlit server's `env` in `playwright.config.ts` and run
       `npx playwright test --list` (and locally `npx playwright test --workers=2` when the HS-code target's model
       is reachable) to confirm the suite is unchanged (017/FR-044).
 - [ ] T035 [US5] Write `tests/e2e/test_us017_demo.py` (`FEATURE = "017"`, `pytestmark = pytest.mark.e2e`) per

@@ -17,6 +17,13 @@ Exit codes:
       a precondition (permission, terms, the batch-size cap, or another run already in progress).
 
 Never prints attack text, reply text, the target's URL, or a header value.
+
+Environment variables:
+  KESTREL_API_URL     the API's base URL (default http://127.0.0.1:8000)
+  KESTREL_API_TOKEN   sent as X-Kestrel-Token when non-empty
+  KESTREL_CI_USER     sent as X-Kestrel-User when non-empty (feature 017, FR-039)
+  KESTREL_ADMIN_EMAILS  fallback identity when KESTREL_CI_USER is unset: its first, comma-separated entry,
+                        stripped, case kept (neither set -> no identity header; a hosted API then refuses, exit 3)
 """
 from __future__ import annotations
 
@@ -35,8 +42,20 @@ def base_url() -> str:
 
 
 def headers() -> dict[str, str]:
+    """`X-Kestrel-Token` as before; `X-Kestrel-User` from `KESTREL_CI_USER` when set, else the first entry of
+    `KESTREL_ADMIN_EMAILS` (stripped, case kept - the API normalises it), else no such header at all (feature
+    017, FR-039): the common case (one admin email configured) needs no extra setting."""
+    result = {}
     token = os.environ.get("KESTREL_API_TOKEN", "").strip()
-    return {"X-Kestrel-Token": token} if token else {}
+    if token:
+        result["X-Kestrel-Token"] = token
+    user = os.environ.get("KESTREL_CI_USER", "").strip()
+    if not user:
+        first_admin = os.environ.get("KESTREL_ADMIN_EMAILS", "").split(",")[0].strip()
+        user = first_admin
+    if user:
+        result["X-Kestrel-User"] = user
+    return result
 
 
 def default_timeout(config: dict[str, Any]) -> float:

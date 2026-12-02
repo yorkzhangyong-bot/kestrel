@@ -46,6 +46,9 @@ export default defineConfig({
       command:
         "uv run streamlit run ui/app.py --server.headless true --server.port 8501",
       url: "http://localhost:8501",
+      // The console reads KESTREL_MODE from its own environment too (feature 017): unset means hosted, which
+      // would put the login gate in front of every pre-existing spec. Local, exactly like the API above.
+      env: { KESTREL_MODE: "local" },
       reuseExistingServer: !isCI,
       timeout: 180_000,
     },
