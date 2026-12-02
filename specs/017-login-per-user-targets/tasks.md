@@ -298,7 +298,7 @@ start-up adoption runs in both modes.
 **Independent Test**: `tests/integration/test_api_owner_checks.py` walks contracts/endpoints.md for user B
 against user A's ids; `tests/integration/test_api_startup_owners.py` drives adoption through `create_app`.
 
-- [ ] T019 [US2] Write `tests/integration/test_api_owner_checks.py` (`FEATURE = "017"`) with a module helper
+- [x] T019 [US2] Write `tests/integration/test_api_owner_checks.py` (`FEATURE = "017"`) with a module helper
       `headers(email)` and three identities (A, B, an admin) over one hosted app: A saves a target (the
       `Recorder` transport pattern of `tests/integration/test_api_manage.py`) and runs a single-turn attack
       (an offline stub judge); then, for every owner-scoped row of the contract table — `GET/PUT/DELETE
@@ -317,7 +317,7 @@ against user A's ids; `tests/integration/test_api_startup_owners.py` drives adop
       "Shop bot" after A did → 201, and A's second "shop bot" → 409 `name_taken` (017/FR-023); an unowned target
       (owner cleared in the store) → the not-found answer for A and B and 200 for the admin (017/FR-021). Fails
       before T020.
-- [ ] T020 [US2] Implement the owner checks in `src/kestrel/api/main.py` per research D8, D14 and D29 and
+- [x] T020 [US2] Implement the owner checks in `src/kestrel/api/main.py` per research D8, D14 and D29 and
       contracts/endpoints.md: `visible_target` / `visible_run` raising the existing not-found paths, called first
       in every owner-scoped handler after the role gates (before the permission, terms, in-progress, cap,
       replayability, lease, pause and limit checks); `GET /api/targets` filtered to the caller's visible targets;
@@ -327,7 +327,7 @@ against user A's ids; `tests/integration/test_api_startup_owners.py` drives adop
       the caller and the mode); the `auth.refused` `not_owner` line (017/FR-020, 017/FR-022, 017/FR-023,
       017/FR-024, 017/FR-025, 017/FR-027, 017/FR-028). T019 passes; every pre-existing
       `tests/integration/test_api_*.py` passes (local mode, the T014 four included).
-- [ ] T021 [US2] Write `tests/integration/test_api_startup_owners.py` (`FEATURE = "017"`) over `create_app`
+- [x] T021 [US2] Write `tests/integration/test_api_startup_owners.py` (`FEATURE = "017"`) over `create_app`
       (review finding 12): a database with three unowned targets, one of them named like a target the first admin
       already owns; start the app in **local** mode and, on a fresh copy, in **hosted** mode, both with
       `admin_emails=("admin@example.test",)`: two targets now owned by the admin, one left unowned, exactly one
@@ -337,7 +337,7 @@ against user A's ids; `tests/integration/test_api_startup_owners.py` drives adop
       (review finding 11): local mode with the admin configured, save "Shop bot" (owner null), start a second
       app on the same database (adoption gives it the admin), save "shop bot" → 409 `name_taken` (017/FR-020,
       017/FR-023). Fails before T022.
-- [ ] T022 [US2] Implement the start-up adoption in `create_app` (`src/kestrel/api/main.py`, research D11): in
+- [x] T022 [US2] Implement the start-up adoption in `create_app` (`src/kestrel/api/main.py`, research D11): in
       either mode, when the admin list is non-empty, `store.adopt_unowned(admin_emails[0])` right after the store
       is built; one `message` line with `count`; one `owner.name_collision` WARNING per skipped pair (ids only)
       (017/FR-020, 017/FR-023). T021 passes.
