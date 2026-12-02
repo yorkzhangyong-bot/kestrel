@@ -90,6 +90,20 @@ both still answer **200**:
   id in `not_replayed_source_ids`, while `entries` ends with the *previous*, cleanly judged source's own result —
   a reader must use this field, never "the last entry", to find the crashed one. `null` for every other
   `stop_reason` (including `null` itself, on a complete batch).
+- **The demo account's own daily limit is reached mid-batch** (spec-change, feature 017, FR-036): an entry's own
+  claim raises `DemoLimitReached` before that entry's row is even written, so no entry is added for it — the same
+  shape a before-claim `replay_failed` leaves, but without a crash:
+  ```json
+  {
+    "target_id": 3,
+    "entries": [ /* every entry completed before the limit was reached */ ],
+    "counts": { /* counts over the completed entries only */ },
+    "complete": false, "stop_reason": "demo_limit_reached",
+    "not_replayed_source_ids": [19, 23], "failed_source_run_id": null
+  }
+  ```
+  A batch the demo starts with no run left for the day is refused with **429** before its first entry is ever
+  claimed, exactly like the limit's refusal on a single run start — never this 200 shape at all.
 
 `not_replayed_source_ids` names every replayable source, in the planned oldest-first order, that the batch never
 reached. A caller that must not treat an incomplete batch as "nothing to worry about" checks `complete` — the CI

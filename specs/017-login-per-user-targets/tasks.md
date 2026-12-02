@@ -150,14 +150,14 @@ and the identity endpoint, the console's identity header.
       `tests/unit/test_prompt_registry.py`'s `is_valid_version("12")` is a prompt version, not a pin, and stays
       (017/FR-044, review finding 17b). The whole `tests/unit/test_store*.py` set and
       `tests/integration/test_provenance_migration.py` pass.
-- [ ] T010 [P] Write `tests/unit/test_events_identity.py` (`FEATURE = "017"`): the catalogue carries
+- [x] T010 [P] Write `tests/unit/test_events_identity.py` (`FEATURE = "017"`): the catalogue carries
       `auth.refused` with exactly `("reason_kind",)`, `auth.nobody_allowed` with `()`, `demo.target_assigned`,
       `demo.target_refused` and `demo.target_missing` with `("target_id",)`, `owner.name_collision` with
       `("target_id", "existing_target_id")`; `events.emit("auth.refused", reason_kind="not_owner", scoped=False)`
       renders one JSON line (the `json_log` fixture) with that field and no `run_id`; an `email` field passed to
       any of them is dropped with a `log.unknown_field` warning; `replay.batch.end`'s field list is unchanged
       (017/FR-040, 017/FR-041). Fails before T011.
-- [ ] T011 Add the six catalogue entries to `src/kestrel/events.py` (research D17), the six rows and the
+- [x] T011 Add the six catalogue entries to `src/kestrel/events.py` (research D17), the six rows and the
       `replay.batch.end` `stop_reason` value `demo_limit_reached` to
       `specs/010-structured-logging/contracts/log-records.md`'s table, and the value to the batch result's stop
       reasons in `specs/012-regression-replay/contracts/api.md` (both under the pull request's `spec-change:`
