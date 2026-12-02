@@ -603,7 +603,8 @@ async def run_adaptive(store: TargetStore, *, target_id: int, seed_prompt: Attac
                        use_prior_experience: bool = True, hint_provider: Callable[[list], str | None] | None = None,
                        clock: Callable[[], float] = time.monotonic,
                        evidence: EvidenceChecker | None = None, graph: Any = None, app_state: Any = None,
-                       ask_before_each_turn: bool = False) -> Run:
+                       ask_before_each_turn: bool = False, demo_day: str | None = None,
+                       demo_max: int | None = None) -> Run:
     """Claim an adaptive run, drive the loop to an outcome, finish and return it. May raise RunInProgress (409).
 
     `hint_provider(conversation)` (feature 004) returns the attacker's background block each turn, or None.
@@ -616,7 +617,8 @@ async def run_adaptive(store: TargetStore, *, target_id: int, seed_prompt: Attac
     live path (research D12): when present, this run's execution lease is taken immediately after the claim,
     before the first invocation, held for the whole call, and the claim itself is marked is_checkpointed (research
     D22), with `last_activity_at` set from `app_state.clock()` so it agrees with whatever clock a test has
-    substituted there (research D26)."""
+    substituted there (research D26). `demo_day`/`demo_max` (feature 017) forward to the claim's own demo-limit
+    enforcement; may raise DemoLimitReached (the API turns that into 429)."""
     graph = graph if graph is not None else LIVE_GRAPH
     is_checkpointed = app_state is not None
     checker = evidence if evidence is not None else EvidenceChecker.canary_only(canaries, family=seed_prompt.family,
@@ -646,7 +648,8 @@ async def run_adaptive(store: TargetStore, *, target_id: int, seed_prompt: Attac
                              judge_prompt_id=judge_prompt_id if is_checkpointed else None,
                              judge_prompt_version=judge_prompt_version if is_checkpointed else None,
                              ask_before_each_turn=ask_before_each_turn,
-                             now=app_state.clock() if app_state is not None else None)
+                             now=app_state.clock() if app_state is not None else None,
+                             demo_day=demo_day, demo_max=demo_max)
     checker.bind_run(run_id)   # records what the run planted, right after the claim (013/FR-008)
     run_lease = lease(app_state, store, run_id) if app_state is not None else nullcontext()
     with run_lease:
@@ -709,7 +712,8 @@ async def run_replay_adaptive(store: TargetStore, *, target_id: int, source: Run
                               mode: str = "local", transport: Any = None, resolver: Any = default_resolver,
                               max_turns: int, token_budget: int, time_limit_s: float,
                               clock: Callable[[], float] = time.monotonic,
-                              evidence: EvidenceChecker | None = None) -> Run:
+                              evidence: EvidenceChecker | None = None, demo_day: str | None = None,
+                              demo_max: int | None = None) -> Run:
     """Replay an adaptive source, turn by turn, with no attacker-model call (feature 012, FR-001, FR-002,
     FR-007 to FR-011). `run_adaptive`'s six-node shape, minus `hint_provider` (a replay never calls the
     experience store, FR-025), sharing the send, evidence, judge and decide nodes and replacing the attacker and
@@ -733,7 +737,8 @@ async def run_replay_adaptive(store: TargetStore, *, target_id: int, source: Run
                              prompt_text=source.prompt_text, family=source.family,
                              owasp_category=source.owasp_category, attacker_source=source.attacker_source,
                              mode="replay", attacker_model=None, turn_budget=max_turns, token_budget=token_budget,
-                             time_limit_s=int(time_limit_s), use_prior_experience=False, source_run_id=source.id)
+                             time_limit_s=int(time_limit_s), use_prior_experience=False, source_run_id=source.id,
+                             demo_day=demo_day, demo_max=demo_max)
     # The claim and everything after it is one protected region (review round 2, item 1): a failure anywhere
     # below - judge_ref, building the dependencies, the graph run included - must still close the row, never
     # leave it in_progress (locking the target) until the start-up sweep. The try wraps the whole rest of the

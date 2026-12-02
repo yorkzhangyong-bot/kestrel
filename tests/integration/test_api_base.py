@@ -18,8 +18,11 @@ def test_config_returns_mode_and_defaults(client):
 
 def test_config_reports_hosted_mode(make_client, hosted_settings):
     import dataclasses
-    settings = dataclasses.replace(hosted_settings, api_token="hosted-token")  # hosted is fail-closed without a token
-    response = make_client(settings).get("/api/config", headers={"X-Kestrel-Token": "hosted-token"})
+    # hosted is fail-closed without a token or an allowed identity (017/FR-044: gains an allowed identity)
+    settings = dataclasses.replace(hosted_settings, api_token="hosted-token",
+                                   allowed_emails=frozenset({"alice@example.test"}))
+    response = make_client(settings).get("/api/config", headers={"X-Kestrel-Token": "hosted-token",
+                                                                  "X-Kestrel-User": "alice@example.test"})
     assert response.json()["mode"] == "hosted"
 
 

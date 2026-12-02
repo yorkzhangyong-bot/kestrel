@@ -162,7 +162,7 @@ and the identity endpoint, the console's identity header.
       `specs/010-structured-logging/contracts/log-records.md`'s table, and the value to the batch result's stop
       reasons in `specs/012-regression-replay/contracts/api.md` (both under the pull request's `spec-change:`
       note) (017/FR-041). T010 passes; `tests/unit/test_events.py` still passes (no deny-listed name).
-- [ ] T012 [P] Write `tests/integration/test_api_identity.py` (`FEATURE = "017"`) over `make_client` with hosted
+- [x] T012 [P] Write `tests/integration/test_api_identity.py` (`FEATURE = "017"`) over `make_client` with hosted
       settings (`TOKEN`, `allowed_emails`, `admin_emails`, demo on/off per test): (a) local mode: every request
       without any header works as today, `GET /api/me` answers the local-admin body of data-model.md, and `GET
       /docs`, `/redoc`, `/openapi.json`, `/docs/oauth2-redirect` answer 200 (017/FR-001, 017/FR-005); (b) hosted,
@@ -188,7 +188,7 @@ and the identity endpoint, the console's identity header.
       `app.routes` whose path is not one of those four appears in contracts/endpoints.md's table (parse the
       table's first column) (017/FR-001); (j) every refusal in (c), (d), (g) and (h) emits one `auth.refused`
       line with the right `reason_kind` and no email in the stream (017/FR-041). Fails before T013.
-- [ ] T013 Implement identity resolution in `src/kestrel/api/main.py` per research D7, D15 and D26 and
+- [x] T013 Implement identity resolution in `src/kestrel/api/main.py` per research D7, D15 and D26 and
       contracts/endpoints.md: `Caller`, `authenticate` replacing `require_token` as the app-level dependency
       (token, then identity — exactly one header, normalised — then role; `request.state.caller`; local mode →
       `Caller(None, "admin")`), the `_Unauthorized`/`_Forbidden` handlers with the contract's codes and messages,
@@ -200,7 +200,7 @@ and the identity endpoint, the console's identity header.
       target id when it exists and the demo owns it) (017/FR-001, 017/FR-003, 017/FR-004, 017/FR-005, 017/FR-007,
       017/FR-008, 017/FR-010, 017/FR-030, 017/FR-034). T012 passes. The four pre-existing hosted-mode tests of
       T014 fail at this point by design (owner decision B), until T014 edits them.
-- [ ] T014 Edit exactly the four pre-existing hosted-mode tests FR-044 names so each gains an allowed identity and
+- [x] T014 Edit exactly the four pre-existing hosted-mode tests FR-044 names so each gains an allowed identity and
       keeps every assertion (review finding 1): `tests/integration/test_api_token.py::test_hosted_mode_accepts_the_right_token`
       (the `_hosted` helper's settings gain `allowed_emails=frozenset({"alice@example.test"})`; the request
       gains `"X-Kestrel-User": "alice@example.test"`; the 200 assertion stays; the file's other tests stay as they
