@@ -193,8 +193,10 @@ and never the email. The demo email wins over the allow-list (FR-007); the admin
 overlap because `load_settings` refuses that combination.
 
 The interactive documentation routes are plain Starlette routes that bypass the dependency entirely, so hosted
-mode does not serve them (D26); FastAPI's body validation runs before the dependency, so a malformed JSON body is
-answered 422 before the token check — it carries no data, and FR-001/FR-003 say "returns data", not "answers".
+mode does not serve them (D26); FastAPI decodes a JSON body before the dependency, so a malformed JSON body is
+answered 422 before the token check — it carries no data, and FR-001/FR-003 say "returns data", not "answers" —
+while a well-formed body's field validation runs after the app-level dependency (sub-dependencies are solved
+first), so an empty object with no identity is answered 401 (analysis finding I2, contracts/endpoints.md step 0).
 
 **Alternatives**: a per-endpoint dependency (rejected: 25 handlers to decorate, easy to forget one); a middleware
 (rejected: the dependency already exists and the test suite drives it).
@@ -307,7 +309,10 @@ is unowned, owned by an admin or already owned by the demo (its owner becomes th
 `demo.target_assigned` with `target_id`), `"refused"` when it is owned by anyone else (nothing changes; one
 WARNING `demo.target_refused` with `target_id` only — the owner's guard, review finding 9, so a typo in the id can
 never hand a user's target and its credentials to anonymous visitors), `"missing"` when the id names no target
-(one WARNING `demo.target_missing` with `target_id`); start-up goes on in every case and touches no other target.
+(one WARNING `demo.target_missing` with `target_id`), or `"collision"` with `existing_target_id` when the demo
+account already owns another target of that name key (the target keeps its owner; one WARNING
+`owner.name_collision` with both ids, FR-023 — analysis finding I1); start-up goes on in every case and touches
+no other target.
 (2) **In either mode** (owner, Clarifications), when the admin list is non-empty,
 `store.adopt_unowned(first_admin) -> AdoptionResult(adopted: int, skipped: list[tuple[int, int]])` sets the owner
 of every target whose `owner_email IS NULL`, one target at a time, skipping a target whose name the new owner

@@ -37,10 +37,12 @@ the normalised header value and its role (one header exactly: a repeated `X-Kest
 One new field: `owner_email: str | None = None`. Set at `create_target(..., owner_email=...)` (the caller's email in
 hosted mode, `None` in local mode); never changed by `update_target`; set by the two start-up steps:
 
-- `assign_demo_target(target_id, demo_email, *, admins) -> Literal["assigned", "refused", "missing"]` — the guard
-  of FR-033: `"assigned"` when the target is unowned, owned by an admin or already owned by the demo (its owner
-  becomes `demo_email`), `"refused"` when it is owned by anyone else (nothing changes), `"missing"` when the id
-  names no target; idempotent; touches no other row.
+- `assign_demo_target(target_id, demo_email, *, admins) -> DemoAssignment(outcome, existing_target_id)` — the
+  guard of FR-033; `outcome` is `"assigned"` when the target is unowned, owned by an admin or already owned by the
+  demo (its owner becomes `demo_email`), `"refused"` when it is owned by anyone else (nothing changes), `"missing"`
+  when the id names no target, or `"collision"` when the demo account already owns another target of that name
+  key (`existing_target_id` names it; the target keeps its owner — FR-023's `owner.name_collision` warning, with
+  both ids); `existing_target_id` is `None` for every other outcome; idempotent; touches no other row.
 - `adopt_unowned(email) -> AdoptionResult(adopted: int, skipped: list[tuple[int, int]])` — every target whose
   `owner_email IS NULL` becomes `email`'s, one at a time; a target whose name key `email` already owns is skipped
   and reported as `(target_id, existing_target_id)`; idempotent (D11).

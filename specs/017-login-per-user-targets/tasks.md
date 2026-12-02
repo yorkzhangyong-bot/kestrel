@@ -113,9 +113,11 @@ and the identity endpoint, the console's identity header.
       017/FR-023, 017/SC-009).
 - [ ] T007 [P] Write `tests/unit/test_store_owners.py` (`FEATURE = "017"`): `create_target(owner_email=...)`
       stores the owner and `create_target()` stores NULL; `update_target` keeps the owner;
-      `assign_demo_target(id, demo_email, admins=(...))` returns `"assigned"` for an unowned, an admin-owned and
-      an already demo-owned target (and sets the owner), `"refused"` for a target owned by another email (the
-      owner unchanged), `"missing"` for an unknown id, and is idempotent; `adopt_unowned(email)` returns
+      `assign_demo_target(id, demo_email, admins=(...))` returns a `DemoAssignment` whose `outcome` is
+      `"assigned"` for an unowned, an admin-owned and an already demo-owned target (and sets the owner),
+      `"refused"` for a target owned by another email (the owner unchanged), `"missing"` for an unknown id, and
+      `"collision"` with `existing_target_id` when the demo account already owns another target of that name key
+      (the owner unchanged; analysis finding I1), and is idempotent; `adopt_unowned(email)` returns
       `AdoptionResult(adopted, skipped)` — the count of adopted targets and the `(target_id, existing_target_id)`
       pairs it skipped because the new owner already uses that name — is idempotent and leaves owned targets
       alone (review finding 17c); `claim_run(..., demo_day="2026-12-02", demo_max=1)` on a target increments
@@ -133,7 +135,8 @@ and the identity endpoint, the console's identity header.
       rename, `sqlite_sequence` set to the highest copied id in the same transaction, `foreign_key_check` empty,
       `commit()`, foreign keys on; guarded by the automatic unique index's presence), then `CREATE UNIQUE INDEX IF
       NOT EXISTS uq_targets_owner_name ...` as `_migrate`'s own `execute()`, `TargetStore(..., first_admin=None,
-      unique_names_everywhere=False)` adopting in the migration, the methods `assign_demo_target`,
+      unique_names_everywhere=False)` adopting in the migration, the methods `assign_demo_target ->
+      DemoAssignment` (the four outcomes of data-model.md, `collision` included),
       `adopt_unowned -> AdoptionResult`, `demo_runs_today`, `claim_run(demo_day=, demo_max=)` with the
       conditional upsert in the same transaction and `DemoLimitReached` when no row changed, `create_target(
       owner_email=)`, the global name check of `unique_names_everywhere`, `Target.owner_email`, and `NameTaken`
@@ -403,7 +406,8 @@ sessions and restarts by the run claim itself on every claim path.
 - [ ] T025 [US4] Implement the demo in the API — `src/kestrel/api/main.py`: the guarded start-up assignment
       (`store.assign_demo_target(settings.demo_target_id, settings.demo_email, admins=settings.admin_emails)`
       when hosted and the demo is on, before adoption; `demo.target_assigned` / `demo.target_refused` /
-      `demo.target_missing`); the demo's scope in `Caller.can_see` (the one target the setting names while the
+      `demo.target_missing`, and `owner.name_collision` with both ids for a `collision` outcome, the target's
+      owner unchanged); the demo's scope in `Caller.can_see` (the one target the setting names while the
       demo owns it); the `demo` block of `GET /api/me` with `target_id` only when that target exists and the demo
       owns it; `DemoLimitReached` mapped to 429 with the contract's message after the 409 preconditions in
       `start_run`, `replay_run` and `replay_target`, and the batch's pre-check (`demo_runs_today(day) >=

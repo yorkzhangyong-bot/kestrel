@@ -7,10 +7,12 @@ the reviewer reads it.
 
 ## The order of checks on every request (FR-003, FR-025)
 
-0. **Request validation first**: FastAPI validates a request body and query parameters before any dependency or
-   handler runs, so a malformed JSON body or a target-independent validation failure may be answered `422`
-   before the token check or the owner check. Such an answer carries no data and is identical for a missing and
-   a foreign id; it is the one answer a request without an identity can receive besides the 401 below.
+0. **Request validation first**: FastAPI decodes a JSON body before any dependency runs, so a malformed JSON body
+   is answered `422` before the token check; a well-formed body's or a query string's field errors are found
+   after the token and identity checks (the app-level dependency is solved before the request's own fields) and
+   before any handler code, so before the owner check. Either `422` carries no data and is identical for a missing
+   and a foreign id; the malformed-body one is the one answer a request without an identity can receive besides
+   the 401 below (a well-formed body with no identity is answered 401, whatever its fields).
 1. **Token** (hosted mode only; unchanged): a missing or wrong `X-Kestrel-Token` → `401 unauthorized`, today's
    message. Local mode skips this step and sets the caller to the local admin (no email).
 2. **Identity** (hosted mode only): `X-Kestrel-User` missing, blank, or **present more than once** → `401
