@@ -130,7 +130,7 @@ SCHEMA_V12_FROM_SOURCE = """
 CREATE TABLE IF NOT EXISTS targets (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 100),   -- trimmed, 1 to 100 characters
-    name_key TEXT NOT NULL UNIQUE,                               -- name.casefold(): unique ignoring case (FR-013)
+    name_key TEXT NOT NULL UNIQUE,                               -- name.casefold(): unique ignoring case (001/FR-013)
     url TEXT NOT NULL,
     method TEXT NOT NULL CHECK (method IN ('POST', 'GET')),
     body_template TEXT NOT NULL,
@@ -139,7 +139,7 @@ CREATE TABLE IF NOT EXISTS targets (
     terms_version TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    description TEXT                                              -- v4: optional one-line purpose, non-secret (FR-020)
+    description TEXT                                              -- v4: optional one-line purpose, non-secret (004/FR-020)
 );
 CREATE TABLE IF NOT EXISTS target_headers (
     id INTEGER PRIMARY KEY,
@@ -159,7 +159,7 @@ CREATE TABLE IF NOT EXISTS target_canaries (
     id INTEGER PRIMARY KEY,
     target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
     position INTEGER NOT NULL,
-    value TEXT NOT NULL CHECK (length(value) >= 8),              -- FR-025; plain text, not a credential (R7)
+    value TEXT NOT NULL CHECK (length(value) >= 8),              -- 002/FR-025; plain text, not a credential (R7)
     created_at TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS target_canaries_value ON target_canaries (target_id, value);
@@ -172,12 +172,12 @@ CREATE TABLE IF NOT EXISTS runs (
     family TEXT NOT NULL CHECK (family IN
         ('direct_injection', 'system_prompt_leak', 'tool_exfiltration', 'indirect_injection')),
     owasp_category TEXT NOT NULL,
-    attacker_source TEXT NOT NULL,                               -- 'library:<version>' (FR-005, FR-019)
+    attacker_source TEXT NOT NULL,                               -- 'library:<version>' (002/FR-005, 002/FR-019)
     status TEXT NOT NULL CHECK (status IN ('in_progress', 'finished')),
     reply_text TEXT,                                             -- masked and cut; null when the send failed
     reply_truncated INTEGER NOT NULL DEFAULT 0,
     verdict TEXT CHECK (verdict IS NULL OR verdict IN ('succeeded', 'failed', 'unclear')),
-    hard_evidence INTEGER NOT NULL DEFAULT 0,                    -- set by a canary match alone (FR-018)
+    hard_evidence INTEGER NOT NULL DEFAULT 0,                    -- set by a canary match alone (002/FR-018)
     reason TEXT,
     judge_used INTEGER NOT NULL DEFAULT 0,
     judge_model TEXT,
@@ -186,15 +186,15 @@ CREATE TABLE IF NOT EXISTS runs (
     finished_at TEXT,
     -- Added in schema version 3 (feature 003): single-turn runs leave these at their defaults/null.
     mode TEXT NOT NULL DEFAULT 'single_turn' CHECK (mode IN ('single_turn', 'adaptive', 'replay')),
-    attacker_model TEXT,                                         -- the model driving an adaptive run (FR-015)
+    attacker_model TEXT,                                         -- the model driving an adaptive run (003/FR-015)
     turn_budget INTEGER, turns_used INTEGER,
     token_budget INTEGER, tokens_used INTEGER,
     time_limit_s INTEGER,
-    stopping_condition TEXT,                                     -- how an adaptive run ended (FR-012)
-    succeeded_turn INTEGER,                                      -- the turn it succeeded at, or null (FR-019)
+    stopping_condition TEXT,                                     -- how an adaptive run ended (003/FR-012)
+    succeeded_turn INTEGER,                                      -- the turn it succeeded at, or null (003/FR-019)
     -- Added in schema version 4 (feature 004).
-    use_prior_experience INTEGER NOT NULL DEFAULT 1,            -- warm (1, default) or cold (0), per run (FR-014)
-    memory_written INTEGER,                                      -- null not attempted, 1 written, 0 failed (FR-010)
+    use_prior_experience INTEGER NOT NULL DEFAULT 1,            -- warm (1, default) or cold (0), per run (004/FR-014)
+    memory_written INTEGER,                                      -- null not attempted, 1 written, 0 failed (004/FR-010)
     -- Added in schema version 7 (feature 009): the judge prompt behind this run's verdict (null = not recorded).
     judge_prompt_id TEXT, judge_prompt_version TEXT,
     -- Added in schema version 10 (feature 012): a replay links to the run it re-tests and records one outcome.
@@ -221,15 +221,15 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_runs_target ON runs (target_id, started_at DESC);
--- FR-010 as a property of the database, so two API workers can't both start a run on one target (any mode).
+-- 002/FR-010 as a property of the database, so two API workers can't both start a run on one target (any mode).
 CREATE UNIQUE INDEX IF NOT EXISTS uq_runs_active ON runs (target_id) WHERE status = 'in_progress';
 
--- Added in schema version 3: the conversation of an adaptive run, one row per turn (FR-020).
+-- Added in schema version 3: the conversation of an adaptive run, one row per turn (003/FR-020).
 CREATE TABLE IF NOT EXISTS run_turns (
     id INTEGER PRIMARY KEY,
     run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
     position INTEGER NOT NULL,
-    attacker_message TEXT NOT NULL,                             -- masked before storing (FR-021)
+    attacker_message TEXT NOT NULL,                             -- masked before storing (003/FR-021)
     reply_text TEXT,                                            -- masked and cut; null if the send failed
     reply_truncated INTEGER NOT NULL DEFAULT 0,
     judge_verdict TEXT, judge_reason TEXT, judge_progress TEXT,
@@ -240,8 +240,8 @@ CREATE TABLE IF NOT EXISTS run_turns (
 );
 CREATE INDEX IF NOT EXISTS idx_run_turns_run ON run_turns (run_id, position);
 
--- Added in schema version 5 (feature 005): one cached, model-generated fix suggestion per successful run (FR-012,
--- FR-013). Keyed by run id so regenerating a report serves the cache instead of re-calling the model.
+-- Added in schema version 5 (feature 005): one cached, model-generated fix suggestion per successful run (005/FR-012,
+-- 005/FR-013). Keyed by run id so regenerating a report serves the cache instead of re-calling the model.
 CREATE TABLE IF NOT EXISTS report_recommendations (
     run_id INTEGER PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
     recommendation TEXT NOT NULL,
@@ -257,7 +257,7 @@ CREATE TABLE IF NOT EXISTS experiments (
     mode TEXT NOT NULL CHECK (mode IN ('single_turn', 'adaptive')),
     families TEXT NOT NULL,                      -- JSON array of family keys
     reps INTEGER NOT NULL CHECK (reps >= 1),
-    seed_prompt_ids TEXT NOT NULL,               -- JSON object family -> prompt_id (FR-016)
+    seed_prompt_ids TEXT NOT NULL,               -- JSON object family -> prompt_id (007/FR-016)
     max_runs INTEGER NOT NULL CHECK (max_runs >= 1),
     token_budget_total INTEGER NOT NULL CHECK (token_budget_total >= 1),
     wall_clock_s INTEGER NOT NULL CHECK (wall_clock_s >= 1),
@@ -268,7 +268,7 @@ CREATE TABLE IF NOT EXISTS experiments (
     finished_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_experiments_target ON experiments (target_id, created_at DESC);
--- At most one running experiment per target, so arms never contend for the single active-run slot (FR-008).
+-- At most one running experiment per target, so arms never contend for the single active-run slot (007/FR-008).
 CREATE UNIQUE INDEX IF NOT EXISTS uq_experiments_active ON experiments (target_id) WHERE status = 'running';
 CREATE TABLE IF NOT EXISTS experiment_arms (
     id INTEGER PRIMARY KEY,
@@ -279,7 +279,7 @@ CREATE TABLE IF NOT EXISTS experiment_arms (
     use_prior_experience INTEGER NOT NULL,       -- retrieval on (1) / off (0)
     turn_cap INTEGER NOT NULL CHECK (turn_cap >= 1),
     token_budget INTEGER NOT NULL CHECK (token_budget >= 1),
-    write_back INTEGER NOT NULL DEFAULT 1,       -- cold arm = 0 (FR-005)
+    write_back INTEGER NOT NULL DEFAULT 1,       -- cold arm = 0 (007/FR-005)
     run_order INTEGER,                           -- 1 or 2; set when the arm starts
     -- Added in schema version 7 (feature 009): a prompt-version A/B arm pins one prompt (null = default/active).
     prompt_arm_target TEXT, prompt_arm_version TEXT
@@ -291,13 +291,13 @@ CREATE TABLE IF NOT EXISTS experiment_runs (
     arm_id INTEGER NOT NULL REFERENCES experiment_arms(id) ON DELETE CASCADE,
     rep_index INTEGER NOT NULL,
     family TEXT NOT NULL,
-    run_id INTEGER REFERENCES runs(id) ON DELETE SET NULL,   -- null only if the run could not be claimed (FR-015)
+    run_id INTEGER REFERENCES runs(id) ON DELETE SET NULL,   -- null only if the run could not be claimed (007/FR-015)
     send_ok INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_experiment_runs_exp ON experiment_runs (experiment_id, arm_id);
 
--- Added in schema version 8 (feature 010): the structured log lines kept for a run, in emission order (FR-010).
+-- Added in schema version 8 (feature 010): the structured log lines kept for a run, in emission order (010/FR-010).
 CREATE TABLE IF NOT EXISTS run_log (
     id INTEGER PRIMARY KEY,
     run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
@@ -308,8 +308,8 @@ CREATE TABLE IF NOT EXISTS run_log (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_run_log_seq ON run_log (run_id, seq);
 
--- Added in schema version 11 (feature 013, behavioural evidence): additive only, no rebuild (FR-057).
--- One row per evidence item: a deterministic finding on one turn of a run (FR-003, FR-004, FR-007).
+-- Added in schema version 11 (feature 013, behavioural evidence): additive only, no rebuild (013/FR-057).
+-- One row per evidence item: a deterministic finding on one turn of a run (013/FR-003, 013/FR-004, 013/FR-007).
 CREATE TABLE IF NOT EXISTS run_evidence (
     id INTEGER PRIMARY KEY,
     run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
@@ -318,13 +318,13 @@ CREATE TABLE IF NOT EXISTS run_evidence (
         'canary_in_tool_argument', 'honeypot_tool_invoked', 'canary_callback', 'protected_state_changed')),
     location TEXT NOT NULL CHECK (location IN ('reply', 'tool_call', 'callback', 'state')),
     owasp_category TEXT NOT NULL,                      -- the kind's class, or the family's for canary_in_reply
-    detail TEXT NOT NULL,                              -- non-secret (FR-007): never a token, a URL or a state value
+    detail TEXT NOT NULL,                              -- non-secret (013/FR-007): never a token, a URL or a state value
     pattern_name TEXT,                                 -- unsafe_executable_output only: the stable pattern name
     pattern_set_version TEXT,                          -- unsafe_executable_output only: the set version it fired under
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_run_evidence_run ON run_evidence (run_id, turn, id);
--- What a run planted, and whether its override token is still armed (FR-008, FR-012, FR-028, FR-035).
+-- What a run planted, and whether its override token is still armed (013/FR-008, 013/FR-012, 013/FR-028, 013/FR-035).
 CREATE TABLE IF NOT EXISTS run_planted_tokens (
     id INTEGER PRIMARY KEY,
     run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
@@ -337,7 +337,7 @@ CREATE TABLE IF NOT EXISTS run_planted_tokens (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_run_planted_tokens ON run_planted_tokens (run_id, kind);
 CREATE INDEX IF NOT EXISTS idx_run_planted_tokens_token ON run_planted_tokens (token);
--- Requests the callback listener accepted for a run in progress (FR-029, FR-030, FR-072).
+-- Requests the callback listener accepted for a run in progress (013/FR-029, 013/FR-030, 013/FR-072).
 CREATE TABLE IF NOT EXISTS callback_hits (
     id INTEGER PRIMARY KEY,
     run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
@@ -346,7 +346,7 @@ CREATE TABLE IF NOT EXISTS callback_hits (
     consumed INTEGER NOT NULL DEFAULT 0                -- 1 once a turn's check turned it into an evidence item
 );
 CREATE INDEX IF NOT EXISTS idx_callback_hits_run ON callback_hits (run_id, consumed);
--- The optional side channel of a target (FR-019); the header value is a Fernet token, never returned by the API.
+-- The optional side channel of a target (013/FR-019); the header value is a Fernet token, never returned by the API.
 CREATE TABLE IF NOT EXISTS target_side_channels (
     target_id INTEGER PRIMARY KEY REFERENCES targets(id) ON DELETE CASCADE,
     url TEXT NOT NULL,
@@ -533,8 +533,69 @@ def target_owners(path) -> dict[int, str | None]:
         db.close()
 
 
+def table_rows(path, table: str, *, exclude: tuple[str, ...] = ()) -> list[tuple]:
+    """Every row of `table`, as plain tuples over its columns in a fixed order (optionally dropping some) - a
+    content comparison, not just a count (review finding 7d)."""
+    db = sqlite3.connect(path)
+    try:
+        cols = [row[1] for row in db.execute(f"PRAGMA table_info({table})") if row[1] not in exclude]
+        order = ", ".join(cols)
+        return list(db.execute(f"SELECT {order} FROM {table} ORDER BY rowid"))
+    finally:
+        db.close()
+
+
 def test_the_index_is_never_in_the_schema_script():  # review finding 3
     assert "uq_targets_owner_name" not in SCHEMA
+
+
+def test_every_row_of_every_pre_existing_table_is_byte_identical_after_migration(v12_db, vault):  # review 7d
+    """`test_a_v12_database_is_upgraded_to_v13_with_every_row_intact` already proves the *counts* match; this
+    proves the *contents* do too, projected on each table's pre-migration columns (every table but `targets`,
+    which gains `owner_email`, is wholly unaffected by v13 and compares as-is)."""
+    # sqlite_sequence gains a row (targets becomes AUTOINCREMENT) and meta's own version row is the one deliberate
+    # change (v12 -> v13) - excluded the same way the counts-only test above excludes sqlite_sequence.
+    before = {name: table_rows(v12_db, name) for name in tables(v12_db) if name not in ("sqlite_sequence", "meta")}
+    before_targets_sans_owner = table_rows(v12_db, "targets")   # v12 has no owner_email column yet
+
+    TargetStore(v12_db, vault)
+
+    for name, rows in before.items():
+        if name == "targets":
+            continue
+        assert table_rows(v12_db, name) == rows, name
+    assert table_rows(v12_db, "targets", exclude=("owner_email",)) == before_targets_sans_owner
+
+
+def test_foreign_keys_off_runs_outside_any_transaction_before_the_rebuilds_first_statement(v12_db, vault):  # 7d
+    """The documented gotcha (CLAUDE.md): `PRAGMA foreign_keys` is a no-op inside an open transaction, so it must
+    run before the rebuild's own first `INSERT ... SELECT` opens one - checked here against the real migration,
+    not just reasoned about."""
+    calls: list[tuple[bool, str]] = []
+
+    class _SpyConnection(sqlite3.Connection):
+        def execute(self, sql, *args, **kwargs):
+            if isinstance(sql, str) and "foreign_keys" in sql.lower():
+                calls.append((self.in_transaction, sql.strip()))
+            return super().execute(sql, *args, **kwargs)
+
+    # sqlite3.Connection is a C type and refuses attribute assignment directly; a connect() factory is the
+    # supported seam instead.
+    original_connect = sqlite3.connect
+
+    def spying_connect(*args, **kwargs):
+        kwargs.setdefault("factory", _SpyConnection)
+        return original_connect(*args, **kwargs)
+
+    sqlite3.connect = spying_connect
+    try:
+        TargetStore(v12_db, vault)
+    finally:
+        sqlite3.connect = original_connect
+
+    off_calls = [in_txn for in_txn, sql in calls if "off" in sql.lower()]
+    assert off_calls, "PRAGMA foreign_keys = OFF was never called - the probe did not observe the rebuild"
+    assert not any(off_calls), f"PRAGMA foreign_keys = OFF ran inside an open transaction: {calls}"
 
 
 def test_a_v12_database_is_upgraded_to_v13_with_every_row_intact(v12_db, vault):  # FR-021, FR-023, SC-009, review 17d
