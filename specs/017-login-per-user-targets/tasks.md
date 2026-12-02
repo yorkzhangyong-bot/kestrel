@@ -353,7 +353,7 @@ sessions and restarts by the run claim itself on every claim path.
 
 **Independent Test**: `tests/integration/test_api_demo.py` and `tests/integration/test_ui_demo.py`.
 
-- [ ] T023 [P] [US4] Write `tests/integration/test_api_demo.py` (`FEATURE = "017"`) over hosted apps with the
+- [x] T023 [P] [US4] Write `tests/integration/test_api_demo.py` (`FEATURE = "017"`) over hosted apps with the
       demo on (`demo_email`, `demo_max_runs`, `demo_target_id` per test), an admin, user A and the demo
       identity: (a) **the guard** (owner, review finding 9): start-up with `demo_target_id` naming an unowned
       target, then an admin-owned one, then an already demo-owned one → each becomes demo-owned, one
@@ -383,7 +383,7 @@ sessions and restarts by the run claim itself on every claim path.
       guard exactly as A's would (the `failure_step` of a refused send), proving no exception (017/FR-042); (i)
       the demo email also on the allow-list is still refused on `POST /api/targets` while the demo is on, and
       refused everywhere with 403 `no_access` while the demo is off (017/FR-007). Fails before T025.
-- [ ] T024 [P] [US4] Write `tests/integration/test_ui_demo.py` (`FEATURE = "017"`): with `KESTREL_DEMO_ENABLED=on`
+- [x] T024 [P] [US4] Write `tests/integration/test_ui_demo.py` (`FEATURE = "017"`): with `KESTREL_DEMO_ENABLED=on`
       and `KESTREL_DEMO_EMAIL=demo@example.test` in the console's environment, hosted, no claims: clicking
       `demo_button` sets `demo_session` and `user_email == "demo@example.test"` and the next run renders the
       Attack page with `target_select` equal to the stubbed `demo.target_id`, the sidebar email text equal to
@@ -403,7 +403,7 @@ sessions and restarts by the run claim itself on every claim path.
       banner, no dataframe (017/FR-019); clicking `logout_button` clears `demo_session` and the login card
       renders (017/FR-018); with `KESTREL_DEMO_ENABLED` unset no `demo_button` exists (017/FR-031). Fails before
       T025/T026.
-- [ ] T025 [US4] Implement the demo in the API — `src/kestrel/api/main.py`: the guarded start-up assignment
+- [x] T025 [US4] Implement the demo in the API — `src/kestrel/api/main.py`: the guarded start-up assignment
       (`store.assign_demo_target(settings.demo_target_id, settings.demo_email, admins=settings.admin_emails)`
       when hosted and the demo is on, before adoption; `demo.target_assigned` / `demo.target_refused` /
       `demo.target_missing`, and `owner.name_collision` with both ids for a `collision` outcome, the target's
@@ -420,7 +420,7 @@ sessions and restarts by the run claim itself on every claim path.
       `execute_batch_replay` ends the batch with `stop_reason="demo_limit_reached"` when an entry's claim raises
       `DemoLimitReached` (017/FR-007, 017/FR-022, 017/FR-023, 017/FR-033, 017/FR-034, 017/FR-036, 017/FR-037,
       017/FR-042). T023 passes.
-- [ ] T026 [US4] Implement the demo in the console — `ui/screen.py`: the `demo_button` callback (`demo_session`,
+- [x] T026 [US4] Implement the demo in the console — `ui/screen.py`: the `demo_button` callback (`demo_session`,
       `user_email` from `KESTREL_DEMO_EMAIL`), the opening target selection from `identity["demo"]["target_id"]`
       on the first render of a demo session, `DEMO_BANNER` as a warning before `status_bar` in
       `render_page_top`, the picker without "New target" for the demo role, the demo Targets page

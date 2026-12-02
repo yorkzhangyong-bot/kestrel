@@ -77,6 +77,14 @@ CONFIG_ERROR_WRONG_MODE = ("Configuration error: the API is running in local mod
 # The three session keys the gate owns (data-model.md): never a widget key (FR-052, test_ui_safety.py).
 _GATE_CACHE_KEYS = ("targets", "runs", "loaded_target", "identity")
 
+# The demo role and the non-admin Experiments gate (contracts/console.md): role mirroring reads `identity` alone,
+# never a second allow-list or quota held in the console (FR-004).
+DEMO_BANNER = "Demo mode: shared demo account"
+DEMO_TARGETS_NOTE = ("This is a prepared example target. The demo account can't create, edit, test or delete "
+                     "targets.")
+EXPERIMENTS_ADMIN_ONLY_NOTE = "Experiments are available to admins only."
+DEMO_LIMIT_CAPTION = "The demo's daily run limit is reached. It resets at 00:00 UTC."
+
 
 def login_required() -> bool:
     """The console's own KESTREL_MODE (owner, Clarifications): unset means hosted, exactly like the API."""
@@ -1039,7 +1047,11 @@ def status_bar(target: dict | None, runs: list[dict]) -> None:
 
 
 def render_page_top() -> None:
-    """What every page starts with: the status bar, then the shared loaders' notice (research D23)."""
+    """What every page starts with: the demo banner (FR-035), the status bar, then the shared loaders' notice
+    (research D23)."""
+    identity = st.session_state.get("identity") or {}
+    if identity.get("role") == "demo":
+        st.warning(DEMO_BANNER)
     target = st.session_state.get("loaded_target")
     runs = load_runs(target["id"]) if target else []
     status_bar(target, runs)
@@ -1051,10 +1063,28 @@ def render_picker(targets: list[dict]) -> None:
     # The option labels are stable (`name · url`, nothing else): Streamlit's selectbox round-trips the *formatted*
     # option string, so a label that changes between passes (a cue that flips when a run finishes) deserializes
     # into a stale string and silently resets the picker to "New target", blanking the form (014/FR-062).
+    identity = st.session_state.get("identity") or {}
+    is_demo = identity.get("role") == "demo"
     labels = {t["id"]: f"{t['name']} · {t['url']}" for t in targets}
-    if st.session_state.get("target_select") not in labels:
+    if is_demo and st.session_state.get("loaded_target") is None:
+        # FR-032: the demo opens on its own target (the identity endpoint names it) the first time this session
+        # has none loaded yet; the list only carries the summary shape, so the detail is fetched exactly as
+        # select_target's own picker callback does.
+        demo_target_id = (identity.get("demo") or {}).get("target_id")
+        if demo_target_id in labels:
+            try:
+                fill_form(api_client.get_target(demo_target_id))
+            except api_client.ApiError as error:
+                st.session_state["notice"] = api_message(error)
+    options = list(labels) if is_demo else [NEW_TARGET, *labels]
+    if is_demo:
+        # FR-034: there is no "New target" fallback for this role; with no demo target at all (the setting
+        # unset, or naming a target this account no longer owns) there is nothing to fall back to either.
+        if options and st.session_state.get("target_select") not in options:
+            st.session_state["target_select"] = options[0]
+    elif st.session_state.get("target_select") not in options:
         st.session_state["target_select"] = NEW_TARGET
-    st.selectbox("Target", [NEW_TARGET, *labels], key="target_select", on_change=select_target,
+    st.selectbox("Target", options, key="target_select", on_change=select_target,
                  format_func=lambda target_id: "New target" if target_id == NEW_TARGET else labels[target_id])
     # The cue rides a caption directly beneath the selector, read from the API's own needs_attention field alone -
     # visible without opening the target, never part of an option label (014/FR-062, research D31).
@@ -1225,8 +1255,15 @@ def render_targets(targets: list[dict]) -> None:
 
 def render_targets_page(config: dict, targets: list[dict]) -> None:
     """The Targets page (016/FR-011): the form card left; the connection test and the saved targets right. The
-    pending connection test runs after the card, so its button is drawn disabled while the test blocks."""
+    pending connection test runs after the card, so its button is drawn disabled while the test blocks.
+    The demo role (FR-034) gets the saved-targets table and a note instead - no form, Test connection, Save or
+    Delete."""
     render_page_top()
+    identity = st.session_state.get("identity") or {}
+    if identity.get("role") == "demo":
+        render_targets(targets)
+        st.caption(DEMO_TARGETS_NOTE)
+        return
     form_col, side_col = st.columns([1, 1], gap="medium")
     with form_col:
         with st.container(border=True):
@@ -1285,10 +1322,16 @@ def _render_attack_form(config: dict, families: list[dict]) -> None:
 
     running = st.session_state.get("pending_run") is not None
     adaptive_blocked = is_adaptive and not attacker.get("configured")
+    # FR-036: the demo's shared daily limit, read fresh from the identity endpoint on every run - a 429 already
+    # means the server-side count is at the cap, so the very next render sees runs_left == 0 the same way.
+    demo = (st.session_state.get("identity") or {}).get("demo") or {}
+    demo_limited = demo.get("runs_left") == 0
     st.button("Run attack", key="run_button", type="primary", on_click=start_run,
-              disabled=running or not have_target or adaptive_blocked, width="stretch")
+              disabled=running or not have_target or adaptive_blocked or demo_limited, width="stretch")
     if not have_target:
         st.caption(NO_TARGET_CAPTION)
+    if demo_limited:
+        st.caption(DEMO_LIMIT_CAPTION)
 
 
 SHOWING_RUN_PREFIX = "Showing run #"
@@ -2111,8 +2154,12 @@ def _render_comparison(result: dict) -> None:
 def render_experiments_page(config: dict, targets: list[dict], families: list[dict]) -> None:
     """The Experiments page (016/FR-013): the setup card left, the result card right; the pending experiment
     creation runs after the card (Start is disabled only without a target, as today: the creation call is a
-    quick POST, so the button is not disabled while it runs)."""
+    quick POST, so the button is not disabled while it runs). Every non-admin (FR-030) sees only a note."""
     render_page_top()
+    identity = st.session_state.get("identity") or {}
+    if identity.get("role") != "admin":
+        st.caption(EXPERIMENTS_ADMIN_ONLY_NOTE)
+        return
     setup_col, result_col = st.columns([3, 2], gap="medium")
     with setup_col:
         with st.container(border=True):
