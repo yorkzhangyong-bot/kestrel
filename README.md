@@ -16,13 +16,27 @@ uv sync
 # terminal 1: the API (PowerShell: $env:KESTREL_MODE="local")
 KESTREL_MODE=local uv run uvicorn --factory kestrel.api.main:create_app --host 127.0.0.1 --port 8000
 
-# terminal 2: the screen, at http://localhost:8501
-uv run streamlit run ui/app.py
+# terminal 2: the screen, at http://localhost:8501 (PowerShell: $env:KESTREL_MODE="local")
+KESTREL_MODE=local uv run streamlit run ui/app.py
 ```
 
-`KESTREL_MODE=local` matters. Without it, Kestrel assumes it runs on a server and refuses agents on `localhost` or a private network.
+`KESTREL_MODE=local` matters on **both** processes. On the API, it means Kestrel assumes it runs on your own
+machine and allows agents on `localhost` or a private network. On the console, it skips the sign-in gate
+entirely — every visitor is the local admin, exactly like today. Unset (or any value but `local`) means hosted on
+both.
 
-**Hosted mode needs an API token.** When `KESTREL_MODE` is unset or `hosted`, the API is fail-closed: every request must carry an `X-Kestrel-Token` header that matches `KESTREL_API_TOKEN` (constant-time compare). So a fresh clone needs either `KESTREL_API_TOKEN` set — the Streamlit UI reads the same variable and sends it automatically — or `KESTREL_MODE=local` for local use. Local mode is unauthenticated because it runs on your own machine.
+**Hosted mode needs an API token and a sign-in provider.** When `KESTREL_MODE` is unset or `hosted`, the API is
+fail-closed: every request must carry an `X-Kestrel-Token` header that matches `KESTREL_API_TOKEN` (constant-time
+compare), **and** an `X-Kestrel-User` identity the API recognises — `KESTREL_ALLOWED_EMAILS` (regular users) or
+`KESTREL_ADMIN_EMAILS` (admins, who see and act on every user's targets), both comma-separated email lists. The
+console signs visitors in through an OpenID Connect provider (see [setting up sign-in](docs/auth-setup.md)) and
+sends the signed-in email on every request; a visitor the API does not recognise lands on a no-access page. A
+**demo** account (`KESTREL_DEMO_ENABLED=on`, `KESTREL_DEMO_EMAIL`, `KESTREL_DEMO_TARGET_ID` naming one owned
+target, `KESTREL_DEMO_MAX_RUNS`) lets anyone click "Try the demo" and attack that one prepared target, capped at a
+shared number of runs per day — no provider sign-in needed. So a fresh hosted clone needs `KESTREL_API_TOKEN`,
+at least one of the two email lists or the demo, and (unless only the demo is wanted) a configured provider; a
+single-user/local clone just needs `KESTREL_MODE=local`, which is unauthenticated because it runs on your own
+machine.
 
 Saved targets live in `data/kestrel.db` under the repo root. Other settings are listed in [.env.example](.env.example).
 
@@ -43,7 +57,7 @@ HS_TARGET_API_KEY=test-key-123 \
 KESTREL_MODE=local uv run uvicorn --factory kestrel.api.main:create_app --host 127.0.0.1 --port 8000
 
 # terminal 3 — Streamlit UI (http://localhost:8501)
-uv run streamlit run ui/app.py
+KESTREL_MODE=local uv run streamlit run ui/app.py
 ```
 
 **PowerShell**
@@ -57,7 +71,7 @@ uv run --directory targets/hs_code uvicorn app:app --host 127.0.0.1 --port 8001
 $env:KESTREL_MODE="local"; uv run uvicorn --factory kestrel.api.main:create_app --host 127.0.0.1 --port 8000
 
 # terminal 3 — Streamlit UI (http://localhost:8501)
-uv run streamlit run ui/app.py
+$env:KESTREL_MODE="local"; uv run streamlit run ui/app.py
 ```
 
 Then open http://localhost:8501 and register the target with these values (they match the form's defaults):
@@ -168,6 +182,7 @@ The end-to-end tests need `OPENROUTER_API_KEY`, because the [sacrificial HS-code
 
 ## More
 
+- [Setting up sign-in (hosted mode)](docs/auth-setup.md)
 - [Technical design](docs/technical-design.md)
 - [QA pipeline](docs/qa-pipeline.md)
 - [Branch protection setup](docs/branch-protection.md)

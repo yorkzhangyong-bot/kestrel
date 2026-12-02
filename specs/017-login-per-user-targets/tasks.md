@@ -526,7 +526,7 @@ FR-044's list.
 
 ## Phase 8: Polish, documentation and traceability
 
-- [ ] T036 [P] Write `docs/auth-setup.md` per research D21 (Auth0 first — the application type, the callback URL
+- [x] T036 [P] Write `docs/auth-setup.md` per research D21 (Auth0 first — the application type, the callback URL
       `https://<console host>/oauth2callback`, **Allowed Logout URLs containing that same `redirect_uri`** (the
       provider is sent `post_logout_redirect_uri` = the `redirect_uri`; a `https://<console host>/` entry would
       end every Log out on a provider error page — review finding 10), the email and GitHub connections,
@@ -538,7 +538,7 @@ FR-044's list.
       demo target must be the HS-code target only, never a target with real credentials), and add the README
       pointer plus the hosted-mode paragraph (the two lists, the demo variables, the console's three variables)
       (017/FR-014, 017/FR-033, 017/FR-052).
-- [ ] T037 [P] Update every start command of FR-050: the README's "Run it on your own machine" console command and
+- [x] T037 [P] Update every start command of FR-050: the README's "Run it on your own machine" console command and
       both "Live demo" console commands (bash and PowerShell) gain `KESTREL_MODE=local` next to the API's, the
       README's prose says the console reads `KESTREL_MODE`, `KESTREL_DEMO_ENABLED` and `KESTREL_DEMO_EMAIL`;
       `.env.example` gains every new setting with a one-line comment each (the six API settings,
@@ -549,13 +549,13 @@ FR-044's list.
       entry); `docs/roadmap.md` (017 under Done, the Deployment item's hosted-mode note updated);
       `docs/qa-pipeline.md`'s replay-script note (`KESTREL_CI_USER` / `KESTREL_ADMIN_EMAILS`). No new start
       script, no Docker file (017/FR-050).
-- [ ] T038 [P] Append the learned notes to `CLAUDE.md` (the AppTest identity seam and its one-time assertion, the
+- [x] T038 [P] Append the learned notes to `CLAUDE.md` (the AppTest identity seam and its one-time assertion, the
       no-pre-login rule and the console's three environment variables, the identity read on every run, the
       `targets` rebuild with `AUTOINCREMENT` and the expression index created by `_migrate`, the claim-time demo
       count on all four claim sites, the demo-target guard, the admin labels, the documentation routes off in
       hosted mode, the e2e host-mapping harness, the `get_me` allow-list change, the four hosted-mode tests that
       gained an identity) and update its "Hard rules" with the email rule (017/FR-050).
-- [ ] T039 Write `specs/017-login-per-user-targets/traceability.md`: every id of spec.md with its test file(s)
+- [x] T039 Write `specs/017-login-per-user-targets/traceability.md`: every id of spec.md with its test file(s)
       (one id per line, literal), and the justified ids — 017/FR-014, 017/FR-046, 017/FR-048, 017/FR-049,
       017/FR-050, 017/FR-051, 017/SC-004, 017/SC-010 (process, documentation and the gate itself), 017/FR-026
       (the contract table is walked by T012 and T019; the classification itself is a contract) — then run

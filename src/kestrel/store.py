@@ -940,7 +940,8 @@ class TargetStore:
         unowned name key is only unique among unowned targets), so local mode checks the name key against every
         row itself, before any write — today's global rule, whatever owners adoption has recorded."""
         name_key = name.casefold()
-        query, params = "SELECT 1 FROM targets WHERE name_key = ?", [name_key]
+        query = "SELECT 1 FROM targets WHERE name_key = ?"
+        params: list[str | int] = [name_key]
         if exclude_id is not None:
             query += " AND id != ?"
             params.append(exclude_id)

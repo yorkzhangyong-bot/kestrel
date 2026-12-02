@@ -537,7 +537,7 @@ def test_the_index_is_never_in_the_schema_script():  # review finding 3
     assert "uq_targets_owner_name" not in SCHEMA
 
 
-def test_a_v12_database_is_upgraded_to_v13_with_every_row_intact(v12_db, vault):  # FR-021, FR-023, review 17d
+def test_a_v12_database_is_upgraded_to_v13_with_every_row_intact(v12_db, vault):  # FR-021, FR-023, SC-009, review 17d
     before_counts = table_counts(v12_db)
     before_ids = target_ids(v12_db)
 
@@ -562,7 +562,7 @@ def test_a_v12_database_is_upgraded_to_v13_with_every_row_intact(v12_db, vault):
     assert owners[1] is None and owners[2] is None   # no first_admin: stays unowned
 
 
-def test_opened_with_a_first_admin_adopts_every_unowned_target(v12_db, vault):  # FR-020, FR-021
+def test_opened_with_a_first_admin_adopts_every_unowned_target(v12_db, vault):  # FR-020, FR-021, SC-009
     TargetStore(v12_db, vault, first_admin="admin@example.test")
     owners = target_owners(v12_db)
     assert owners[1] == "admin@example.test" and owners[2] == "admin@example.test"

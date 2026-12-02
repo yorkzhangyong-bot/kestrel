@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 import httpx
 from fastapi import Depends, FastAPI, Request, Response
@@ -114,7 +114,7 @@ class Caller:
     """The caller of one request, derived from the token and the identity header, never stored (feature 017,
     data-model.md). `demo_target_id` is the configured demo target's id (meaningful only when `role == "demo"`)."""
     email: str | None
-    role: str   # "admin" | "user" | "demo"
+    role: Literal["admin", "user", "demo"]
     demo_target_id: int | None = None
 
     @property
@@ -246,7 +246,8 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                             "values can't be read. Restore the old key, or re-enter the values.")
     # Feature 017 (D11): the demo-target guard, then adoption of unowned targets by the first admin, every
     # start-up, in either mode, both idempotent — never only at migration time (owner, Clarifications).
-    if settings.mode == "hosted" and settings.demo_enabled and settings.demo_target_id is not None:
+    if (settings.mode == "hosted" and settings.demo_enabled and settings.demo_target_id is not None
+            and settings.demo_email is not None):   # demo_email is never None while demo_enabled (load_settings)
         assignment = store.assign_demo_target(settings.demo_target_id, settings.demo_email,
                                               admins=settings.admin_emails)
         if assignment.outcome == "assigned":
@@ -915,7 +916,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         if store.other_run_in_progress(target_id, excluding_run_id=-1):
             return api_error(409, "run_in_progress", REPLAY_BLOCKED_REASONS["run_in_progress"])
         demo_day, demo_max = _demo_claim_args(caller, settings)
-        if demo_day is not None and store.demo_runs_today(demo_day) >= demo_max:
+        if demo_day is not None and demo_max is not None and store.demo_runs_today(demo_day) >= demo_max:
             events.emit("auth.refused", logging.WARNING, reason_kind="demo_limit", scoped=False)
             return api_error(429, "demo_limit_reached", _demo_limit_message(demo_max))
 
