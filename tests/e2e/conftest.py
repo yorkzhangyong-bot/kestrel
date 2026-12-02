@@ -141,6 +141,7 @@ def kestrel_api(tmp_path_factory):
 @pytest.fixture
 def ui(kestrel_api, monkeypatch):
     monkeypatch.setenv("KESTREL_API_URL", kestrel_api.url)
+    monkeypatch.setenv("KESTREL_MODE", "local")  # feature 017: the console's own env, unset meaning hosted
     return AppTest.from_file(str(REPO_ROOT / "ui" / "app.py"), default_timeout=120)
 
 

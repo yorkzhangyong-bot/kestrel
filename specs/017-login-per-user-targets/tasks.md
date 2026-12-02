@@ -39,7 +39,7 @@ that change are exactly the ones FR-044 names (T009, T014, T016); nothing "passe
 
 ## Phase 1: Setup
 
-- [ ] T001 [P] Write `tests/unit/test_login_hygiene.py` (`FEATURE = "017"`): (a) `pyproject.toml` parsed with
+- [x] T001 [P] Write `tests/unit/test_login_hygiene.py` (`FEATURE = "017"`): (a) `pyproject.toml` parsed with
       `tomllib` declares a dependency whose name is `authlib` with a lower bound of at least `1.3.2` (the pin
       itself is the release current at lock time, plan.md) (017/FR-015); (b) the path `.streamlit/secrets.toml` is
       ignored by git (`git check-ignore -q .streamlit/secrets.toml` exits 0, run with `subprocess` from the
@@ -50,12 +50,12 @@ that change are exactly the ones FR-044 names (T009, T014, T016); nothing "passe
       every string value contains `<` and `>` (a placeholder), none longer than 80 characters (017/FR-013); (d) no
       file under `ui/` or `src/` contains, case-insensitively, the substrings `auth0` or `okta` or
       `accounts.google` (017/FR-012, 017/SC-006). (a)–(c) fail before T002.
-- [ ] T002 Add `"authlib>=<the release current at lock time>"` (at least 1.3.2) to `[project] dependencies` in
+- [x] T002 Add `"authlib>=<the release current at lock time>"` (at least 1.3.2) to `[project] dependencies` in
       `pyproject.toml` with the comment *Authlib is the OpenID Connect client Streamlit's `st.login` requires
       (feature 017); no provider-specific SDK.*; run `uv lock`; add `.streamlit/secrets.toml` to `.gitignore`
       under "Local secrets"; create `.streamlit/secrets.example.toml` with the `[auth]` keys of
       contracts/settings.md and `<placeholder>` values (017/FR-013, 017/FR-015). T001 passes.
-- [ ] T003 [P] Add to `tests/conftest.py`: (a) an autouse fixture `_console_local_mode` that, for every test
+- [x] T003 [P] Add to `tests/conftest.py`: (a) an autouse fixture `_console_local_mode` that, for every test
       without the `e2e` marker, sets `KESTREL_MODE=local` through `monkeypatch.setenv` and deletes
       `KESTREL_DEMO_ENABLED` and `KESTREL_DEMO_EMAIL` (research D5); (b) a `signed_in` fixture returning a
       function `set_claims(claims: dict | None)` that wraps

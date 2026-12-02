@@ -23,6 +23,8 @@ dependencies = [
     "markdown-it-py>=4.2.0",
     "streamlit>=1.66.1",
     "uvicorn>=0.54.0",
+    # Authlib is the OpenID Connect client Streamlit's `st.login` requires (feature 017); no provider-specific SDK.
+    "authlib>=1.9.10",
 ]
 
 [project.optional-dependencies]
