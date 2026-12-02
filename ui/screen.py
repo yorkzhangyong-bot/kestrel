@@ -117,15 +117,18 @@ def signed_in() -> bool:
 
 def usable_email() -> str | None:
     """FR-009: the email claim, plain ASCII (it must travel in a request header), with `email_verified` absent,
-    the boolean True, or the string "true" in any letter case; any other present value refuses."""
+    the boolean True, or the string "true" in any letter case; any other present value - a present null included
+    (review finding 3) - refuses. `st.user` is a Mapping, so `in` tests presence on the underlying claim dict
+    itself; `getattr(..., None)` cannot tell a null claim from a missing one."""
     if st.session_state.get("demo_session"):
         return st.session_state.get("user_email")
     email = getattr(st.user, "email", None)
     if not email or not str(email).isascii():
         return None
-    verified = getattr(st.user, "email_verified", None)
-    if verified is not None and verified is not True and str(verified).strip().lower() != "true":
-        return None
+    if "email_verified" in st.user:
+        verified = st.user["email_verified"]
+        if verified is not True and str(verified).strip().lower() != "true":
+            return None
     return str(email).strip()
 
 
@@ -142,9 +145,16 @@ def _start_sign_in() -> None:
 
 def _start_demo() -> None:
     """Try the demo button callback (FR-032): signs the visitor in as the demo user without the provider or the
-    API; the API decides whether this identity is allowed on the very next request."""
+    API; the API decides whether this identity is allowed on the very next request. Review finding 9: with no
+    console `KESTREL_DEMO_EMAIL` configured there is no identity to sign in as at all - refuse with the
+    configuration error instead of starting a session with an empty email (which would reach the API with no
+    identity header, not a demo one)."""
+    email = (os.environ.get("KESTREL_DEMO_EMAIL") or "").strip()
+    if not email:
+        st.session_state["login_error"] = LOGIN_CONFIG_ERROR
+        return
     st.session_state["demo_session"] = True
-    st.session_state["user_email"] = (os.environ.get("KESTREL_DEMO_EMAIL") or "").strip()
+    st.session_state["user_email"] = email
 
 
 def render_login_page() -> None:
@@ -187,11 +197,27 @@ def render_config_error_page() -> None:
     st.error(CONFIG_ERROR_WRONG_MODE)
 
 
+def render_api_error_page() -> None:
+    """Review finding 9: an unreachable API, or any other non-`no_access` refusal, renders through the same
+    hidden-navigation gate every other gate page uses (the message rides `api_error`, set by the caller) - never a
+    bare `st.error` + `st.stop()`, which would leave a prior run's sidebar links in place (research D4)."""
+    st.error(st.session_state.get("api_error") or "")
+
+
 def _render_gate_page(page) -> None:
     """One hidden, single-page navigation (research D4): the frontend keeps the last navigation it was sent, so
     every gate page - login, no-access, the configuration error - renders through this, never a bare `st.stop()`
     before a navigation call, or a prior run's sidebar links would stay in place."""
     st.navigation([st.Page(page, title="Gate")], position="hidden").run()
+
+
+def _identity_key(identity: dict | None) -> tuple:
+    """The fields role mirroring depends on (review finding 2): when any of these changes between two runs, every
+    cached list belongs to the old answer and must be dropped, never shown under the new one."""
+    if identity is None:
+        return (None, None, None, None)
+    demo = identity.get("demo") or {}
+    return (identity.get("mode"), identity.get("email"), identity.get("role"), demo.get("target_id"))
 
 
 def load_identity() -> dict | None:
@@ -206,7 +232,8 @@ def load_identity() -> dict | None:
             _render_gate_page(render_no_access_page)
             st.stop()
             return None
-        st.error(api_message(error))
+        st.session_state["api_error"] = api_message(error)
+        _render_gate_page(render_api_error_page)
         st.stop()
         return None
     if login_required() and identity.get("mode") == "local":
@@ -215,6 +242,25 @@ def load_identity() -> dict | None:
         _render_gate_page(render_config_error_page)
         st.stop()
         return None
+    if st.session_state.get("demo_session") and identity.get("role") != "demo":
+        # Review finding 1 (MEDIUM): the console signs "Try the demo" in with its OWN KESTREL_DEMO_EMAIL and the
+        # API cannot tell that session apart from a provider sign-in - it only ever sees an email. Never trust
+        # whatever role the API gives that email: a demo session is only ever the demo role, or refused exactly
+        # like any other identity the API does not recognise as this console's demo. A provider sign-in with the
+        # same email (FR-007) is unaffected - it never sets demo_session.
+        _drop_cached_state()
+        _render_gate_page(render_no_access_page)
+        st.stop()
+        return None
+    previous = st.session_state.get("identity")
+    if _identity_key(identity) != _identity_key(previous):
+        # Review finding 2: targets/runs/loaded_target are cached per session, not refreshed with the identity -
+        # a role (or, for the demo, the target) that changed between two runs must never keep showing the old
+        # role's data, even though the API itself always answers the new role correctly on the very next call.
+        st.session_state["targets"] = None
+        st.session_state["runs"] = None
+        st.session_state["loaded_target"] = None
+        st.session_state["target_select"] = None
     st.session_state["identity"] = identity
     return identity
 

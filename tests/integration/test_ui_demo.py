@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from streamlit.testing.v1 import AppTest
 
 import api_client
@@ -111,6 +112,21 @@ def test_the_demo_button_signs_in_and_opens_the_attack_page_on_the_demo_target(m
     assert at.session_state["user_email"] == DEMO_EMAIL
     assert at.selectbox(key="target_select").value == DEMO_TARGET["id"]
     assert any(t.value == DEMO_EMAIL for t in at.sidebar.get("text"))
+
+
+# ---- a demo session is never trusted with whatever role the API gives the console's demo email (review 1) ----
+
+
+@pytest.mark.parametrize("role", ["admin", "user"])
+def test_a_demo_session_whose_identity_answers_a_non_demo_role_lands_on_no_access(monkeypatch, role):
+    mismatched = {"mode": "hosted", "email": DEMO_EMAIL, "role": role, "can_manage_targets": role != "demo",
+                 "can_test_connections": role != "demo", "can_run_experiments": role == "admin", "demo": None}
+    at = demo_app(monkeypatch, get_me=lambda: mismatched)
+    assert leaf_types(at.main) == ["Markdown", "Warning", "Button"]
+    assert at.button(key="logout_button")
+    assert list(walk(at.sidebar)) == []
+    assert at.dataframe == []
+    assert not any('class="kbar"' in (getattr(node, "value", "") or "") for node in at.main.get("markdown"))
 
 
 # ---- the banner on every page, before the status bar ----
@@ -239,3 +255,23 @@ def test_with_the_demo_disabled_there_is_no_demo_button(monkeypatch):  # FR-031
     at = AppTest.from_file(APP, default_timeout=10).run()
     assert at.button(key="sign_in_button")
     assert not key_present(at.button, "demo_button")
+
+
+# ---- clicking "Try the demo" with no console KESTREL_DEMO_EMAIL: refused, never a blank-identity session ----
+
+
+def test_demo_button_with_no_console_demo_email_shows_the_configuration_error(monkeypatch):  # review finding 9
+    monkeypatch.setenv("KESTREL_MODE", "hosted")
+    monkeypatch.setenv("KESTREL_DEMO_ENABLED", "on")
+    monkeypatch.delenv("KESTREL_DEMO_EMAIL", raising=False)
+
+    def raise_if_called():
+        raise AssertionError("get_me must not be called: no session should ever be started")
+
+    monkeypatch.setattr(api_client, "get_me", raise_if_called)
+    at = AppTest.from_file(APP, default_timeout=10).run()
+    at = at.button(key="demo_button").click().run()
+    assert not at.session_state.get("demo_session")
+    assert "user_email" not in at.session_state
+    assert at.button(key="sign_in_button")   # still the login card, not a new session
+    assert any(e.value == screen.LOGIN_CONFIG_ERROR for e in at.error)

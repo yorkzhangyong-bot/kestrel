@@ -159,6 +159,7 @@ UNUSABLE_CLAIMS = [
     {"is_logged_in": True, "email": "x@example.test", "email_verified": False},        # verified: False
     {"is_logged_in": True, "email": "x@example.test", "email_verified": "no"},         # verified: "no"
     {"is_logged_in": True, "email": "héllo@example.test", "email_verified": True},      # non-ASCII
+    {"is_logged_in": True, "email": "x@example.test", "email_verified": None},         # present null (review 3)
 ]
 
 
@@ -270,6 +271,87 @@ def test_the_identity_is_read_on_every_run_and_a_later_403_shows_the_no_access_p
     assert at.button(key="logout_button")
     assert at.dataframe == []
     assert not any('class="kbar"' in (getattr(node, "value", "") or "") for node in at.main.get("markdown"))
+
+
+def test_a_non_403_api_error_renders_through_the_gate_page_not_a_bare_stop(monkeypatch, signed_in):  # review 9
+    monkeypatch.setattr(api_client, "get_me",
+                       lambda: (_ for _ in ()).throw(api_client.ApiError(500, {"error": {"code": "boom",
+                                                                                         "field": None,
+                                                                                         "message": "Kestrel's "
+                                                                                         "API answered with an "
+                                                                                         "error."}})))
+    signed_in({"is_logged_in": True, "email": "alice@example.test", "email_verified": True})
+    at = AppTest.from_file(APP, default_timeout=10).run()
+    assert leaf_types(at.main) == ["Markdown", "Error"]
+    assert list(walk(at.sidebar)) == []   # the hidden-navigation gate page, never a bare st.error + st.stop
+
+
+def test_a_role_change_between_two_runs_drops_the_stale_target_list(monkeypatch, signed_in):  # review finding 2
+    state = {"role": "admin"}
+    admin_list = [TARGET, {**TARGET, "id": 2, "name": "Bob's", "owner_email": "bob@example.test"}]
+
+    def get_me():
+        return {"mode": "hosted", "email": "alice@example.test",
+               "role": state["role"], "can_manage_targets": True, "can_test_connections": True,
+               "can_run_experiments": state["role"] == "admin", "demo": None}
+
+    def list_targets():
+        return admin_list if state["role"] == "admin" else [TARGET]
+
+    monkeypatch.setattr(api_client, "get_config", lambda: CONFIG)
+    monkeypatch.setattr(api_client, "get_me", get_me)
+    monkeypatch.setattr(api_client, "list_targets", list_targets)
+    by_id = {t["id"]: t for t in admin_list}
+    monkeypatch.setattr(api_client, "get_target", lambda target_id: {**by_id[target_id], "body_template": "{}",
+                                                                     "response_path": "$.reply", "headers": [],
+                                                                     "canaries": []})
+    monkeypatch.setattr(api_client, "list_runs", lambda target_id: [])
+    monkeypatch.setattr(api_client, "attack_families", lambda: {"library_version": "1.0.0", "families": FAMILIES})
+    signed_in({"is_logged_in": True, "email": "alice@example.test", "email_verified": True})
+    at = AppTest.from_file(APP, default_timeout=10).run()
+    at = at.selectbox(key="target_select").select(2).run()
+    assert at.session_state["loaded_target"]["id"] == 2
+    assert len(at.selectbox(key="target_select").options) == 3   # New target + both targets
+
+    state["role"] = "user"   # the API restarts with this email no longer an admin
+    at = at.run()
+    assert at.session_state["identity"]["role"] == "user"
+    assert at.session_state["loaded_target"] is None   # never Bob's target, fetched under the old role
+    assert len(at.selectbox(key="target_select").options) == 2   # New target + only the caller's own
+
+
+def test_a_403_from_a_call_other_than_get_me_drops_state_and_shows_no_access(monkeypatch, signed_in):  # review 7b
+    """FR-019's second half: `refuse_access()` is reached from `api_message()`, never from `load_identity` itself
+    - here the first refusal comes from `list_runs`. The API has restarted and no longer allows this identity at
+    all, so `get_me` refuses too from that point on (matching FR-019's own scenario, "a user removed from the
+    allow-list after the API restarted"): the rerun `refuse_access()` triggers then hits `load_identity`'s own,
+    already-tested 403 branch, which is what actually keeps the cache dropped."""
+    state = {"api_refuses": False}
+
+    def get_me():
+        if state["api_refuses"]:
+            raise no_access_error()
+        return user_identity()
+
+    def list_runs(target_id):
+        state["api_refuses"] = True
+        raise no_access_error()
+
+    monkeypatch.setattr(api_client, "get_config", lambda: CONFIG)
+    monkeypatch.setattr(api_client, "get_me", get_me)
+    monkeypatch.setattr(api_client, "list_targets", lambda: [TARGET])
+    monkeypatch.setattr(api_client, "get_target", lambda target_id: {**TARGET, "body_template": "{}",
+                                                                    "response_path": "$.reply", "headers": [],
+                                                                    "canaries": []})
+    monkeypatch.setattr(api_client, "attack_families", lambda: {"library_version": "1.0.0", "families": FAMILIES})
+    signed_in({"is_logged_in": True, "email": "alice@example.test", "email_verified": True})
+    at = AppTest.from_file(APP, default_timeout=10).run()
+    monkeypatch.setattr(api_client, "list_runs", list_runs)
+    at = at.selectbox(key="target_select").select(1).run()
+    assert state["api_refuses"] is True   # the first refusal really came from list_runs, not get_me
+    assert at.session_state["targets"] is None and at.session_state["loaded_target"] is None
+    assert any(getattr(b, "key", None) == "logout_button" for b in at.main.get("button"))
+    assert at.dataframe == []
 
 
 # ---- (k): a hosted console reaches a local-mode API ----
