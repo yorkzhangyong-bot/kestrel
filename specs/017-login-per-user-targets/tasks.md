@@ -561,7 +561,7 @@ FR-044's list.
       (the contract table is walked by T012 and T019; the classification itself is a contract) — then run
       `python scripts/check_traceability.py` locally (with `PR_NUMBER` unset it reports the test-traceability
       half) and `python scripts/check_spec.py` (017/FR-048).
-- [ ] T040 Run the gate: `uvx ruff check src ui tests`, `uv run pytest tests/unit tests/integration --cov=src
+- [x] T040 Run the gate: `uvx ruff check src ui tests`, `uv run pytest tests/unit tests/integration --cov=src
       --cov-report=term-missing` (coverage ≥ 85 %), `uv run mypy src` (advisory, no new error class), then the
       e2e of T035 when a key is available; record the commands and their results in the pull request
       description with `Spec-PR: #<n>` and the `spec-change:` note naming both edited spec files; propose the
