@@ -14,7 +14,7 @@ from typing import Iterator
 
 from kestrel.secrets import Vault
 
-SCHEMA_VERSION = "12"
+SCHEMA_VERSION = "13"
 FAMILIES = ("direct_injection", "system_prompt_leak", "tool_exfiltration", "indirect_injection")
 VERDICTS = ("succeeded", "failed", "unclear")
 MIN_CANARY_LENGTH = 8
@@ -31,6 +31,27 @@ EVIDENCE_KINDS = ("canary_in_reply", "instruction_override", "unsafe_executable_
 EVIDENCE_LOCATIONS = ("reply", "tool_call", "callback", "state")
 PLANTED_TOKEN_KINDS = ("override", "callback")
 SIDE_CHANNEL_STATUSES = ("not_configured", "checked", "unavailable")
+
+# The `targets` table's columns (feature 017, data-model.md): shared by a fresh database's CREATE TABLE (below) and
+# the schema-v13 rebuild (`_rebuild_targets_for_owners`), so the two definitions cannot drift apart — the
+# `RUNS_COLUMNS_SQL` convention. `id` gets AUTOINCREMENT (never reissue a deleted target's id, research D30);
+# `name_key` loses its column-level UNIQUE (an expression index replaces it, created by `_migrate` alone, never
+# this script — a version-12 database's targets has no `owner_email` yet when this script runs).
+TARGETS_COLUMNS_SQL = """
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 100),   -- trimmed, 1 to 100 characters
+    name_key TEXT NOT NULL,                      -- name.casefold(): unique per owner (an expression index below)
+    url TEXT NOT NULL,
+    method TEXT NOT NULL CHECK (method IN ('POST', 'GET')),
+    body_template TEXT NOT NULL,
+    response_path TEXT NOT NULL,
+    permission_confirmed_at TEXT NOT NULL,                       -- ISO-8601 UTC
+    terms_version TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    description TEXT,                                            -- v4: optional one-line purpose, non-secret
+    owner_email TEXT                                             -- v13: the owner's normalised email; NULL = unowned
+"""
 
 # The `runs` table's columns: shared by a fresh database's CREATE TABLE (below) and the schema-v9 rebuild
 # (`runs_new` in `_rebuild_runs_with_autoincrement`), so the two definitions cannot drift apart. SQLite cannot
@@ -101,20 +122,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_runs_active ON runs (target_id) WHERE statu
 """
 
 SCHEMA = f"""
-CREATE TABLE IF NOT EXISTS targets (
-    id INTEGER PRIMARY KEY,
-    name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 100),   -- trimmed, 1 to 100 characters
-    name_key TEXT NOT NULL UNIQUE,                               -- name.casefold(): unique ignoring case (FR-013)
-    url TEXT NOT NULL,
-    method TEXT NOT NULL CHECK (method IN ('POST', 'GET')),
-    body_template TEXT NOT NULL,
-    response_path TEXT NOT NULL,
-    permission_confirmed_at TEXT NOT NULL,                       -- ISO-8601 UTC
-    terms_version TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    description TEXT                                              -- v4: optional one-line purpose, non-secret (FR-020)
-);
+CREATE TABLE IF NOT EXISTS targets ({TARGETS_COLUMNS_SQL});
 CREATE TABLE IF NOT EXISTS target_headers (
     id INTEGER PRIMARY KEY,
     target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
@@ -302,6 +310,13 @@ CREATE TABLE IF NOT EXISTS checkpoint_writes (
     task_path TEXT NOT NULL DEFAULT '',      -- ordering only (research D10); not part of the primary key
     PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id, task_id, idx)
 );
+
+-- Added in schema version 13 (feature 017): the demo account's daily run count, read and written only inside
+-- claim_run's own transaction (research D10). The day key is the UTC calendar day of the run's own started_at.
+CREATE TABLE IF NOT EXISTS demo_run_counts (
+    day TEXT PRIMARY KEY,
+    started INTEGER NOT NULL
+);
 """
 
 # Columns added to `runs` in version 3; ALTER-added for a version-2 database (fresh ones get them from SCHEMA).
@@ -365,6 +380,34 @@ class RunInProgress(Exception):
 
 class ExperimentInProgress(Exception):
     """An experiment against this target is already running (feature 007, FR-008)."""
+
+
+class DemoLimitReached(Exception):
+    """The demo account has already started `limit` runs on `day` (feature 017, FR-036): raised by `claim_run`'s
+    own conditional upsert, which rolls the just-claimed run row back before this propagates."""
+
+    def __init__(self, day: str, limit: int) -> None:
+        super().__init__(day, limit)
+        self.day = day
+        self.limit = limit
+
+
+@dataclass(frozen=True)
+class AdoptionResult:
+    """What one `adopt_unowned` call did (feature 017, FR-020): the count adopted, and the `(target_id,
+    existing_target_id)` pairs skipped because the new owner already uses that target's name."""
+    adopted: int
+    skipped: list[tuple[int, int]]
+
+
+@dataclass(frozen=True)
+class DemoAssignment:
+    """What one `assign_demo_target` call did (feature 017, FR-033): "assigned" (the target is now the demo's,
+    whether it was unowned, admin-owned or already demo-owned), "refused" (owned by someone else; unchanged),
+    "missing" (no such target) or "collision" (the demo account already owns a target of that name; unchanged,
+    `existing_target_id` names it). `existing_target_id` is None for every outcome but "collision"."""
+    outcome: str
+    existing_target_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -558,6 +601,7 @@ class Target:
     created_at: str
     updated_at: str
     description: str | None = None
+    owner_email: str | None = None  # feature 017: the normalised owner's email; None = unowned
     headers: tuple[StoredHeader, ...] = ()
 
 
@@ -570,16 +614,22 @@ def utc_now() -> str:
 
 
 class TargetStore:
-    def __init__(self, db_path: Path, vault: Vault) -> None:
+    def __init__(self, db_path: Path, vault: Vault, *, first_admin: str | None = None,
+                unique_names_everywhere: bool = False) -> None:
+        """`first_admin` (feature 017, D11): adopts every unowned target for this email during an actual schema
+        migration (a no-op once the database is already at `SCHEMA_VERSION`; `create_app` repeats the same
+        idempotent adoption at every start-up through `adopt_unowned`, in either mode). `unique_names_everywhere`
+        (local mode, D29): a new or renamed target's name is checked against every target, not only its owner's."""
         self._path = Path(db_path)
         self._vault = vault
+        self._unique_names_everywhere = unique_names_everywhere
         self._path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
             db.executescript(SCHEMA)
-            self._migrate(db)
+            self._migrate(db, first_admin=first_admin)
 
     @staticmethod
-    def _migrate(db: sqlite3.Connection) -> None:
+    def _migrate(db: sqlite3.Connection, *, first_admin: str | None = None) -> None:
         """Additive migrations, plus the version-9 `runs` rebuild. New tables (v2 canaries/runs, v3 turns, v5
         report_recommendations) come from the schema script (CREATE IF NOT EXISTS); the version-3 columns
         (adaptive) and version-4 columns (experience) on the existing tables are ALTER-added for an older database
@@ -594,12 +644,17 @@ class TargetStore:
         script (idempotent CREATE TABLE IF NOT EXISTS); five more `runs` columns are ALTER-added below the same
         way; and uq_run_turns_position is created here, after a check that refuses to start loudly if an existing
         database already holds a duplicate (run_id, position) pair in run_turns - never in the schema script,
-        which runs unconditionally above before this check could ever see one."""
+        which runs unconditionally above before this check could ever see one. Version 13 (feature 017) adds
+        `targets.owner_email`, replaces `name_key`'s column-level UNIQUE with the per-owner expression index
+        `uq_targets_owner_name` (created here, never in the schema script, for the same reason as v9's index),
+        rebuilds `targets` once for AUTOINCREMENT (`_rebuild_targets_for_owners`), and adds the `demo_run_counts`
+        table from the schema script (additive)."""
         row = db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
         current = None if row is None else row["value"]
         if current == SCHEMA_VERSION:
             return
-        if current is not None and current not in ("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"):
+        if current is not None and current not in (
+                "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"):
             raise UnknownSchemaVersion(
                 f"This database is at schema version {current}, but this Kestrel understands {SCHEMA_VERSION}.")
         # An older database may lack the adaptive (v3), experience (v4), prompt-version (v7), evidence (v11) and
@@ -618,10 +673,12 @@ class TargetStore:
         for column, ddl in PROMPT_ARM_COLUMNS:
             if column not in arm_columns:
                 db.execute(f"ALTER TABLE experiment_arms ADD COLUMN {column} {ddl}")
-        # The v4 purpose description on `targets`.
+        # The v4 purpose description and the v13 owner column on `targets`.
         target_columns = {r["name"] for r in db.execute("PRAGMA table_info(targets)")}
         if "description" not in target_columns:
             db.execute("ALTER TABLE targets ADD COLUMN description TEXT")
+        if "owner_email" not in target_columns:
+            db.execute("ALTER TABLE targets ADD COLUMN owner_email TEXT")
         # Now that `runs` carries every current column, rebuild it under AUTOINCREMENT if it does not already
         # (a no-op for a database already migrated to v9, and for a fresh one: its `runs` came from SCHEMA above).
         TargetStore._rebuild_runs_with_autoincrement(db)
@@ -632,6 +689,15 @@ class TargetStore:
         TargetStore._rebuild_runs_for_replay(db)
         TargetStore._check_no_duplicate_turn_positions(db)
         db.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_run_turns_position ON run_turns (run_id, position)")
+        # Feature 017: drop `targets`' column-level UNIQUE (replaced by the per-owner index below) under
+        # AUTOINCREMENT, for a database that still carries the automatic unique index (a no-op for a fresh database
+        # or one already rebuilt). The expression index is created afterwards, its own statement, for fresh and old
+        # databases alike (D9): never part of SCHEMA, which runs before `owner_email` exists on an old database.
+        TargetStore._rebuild_targets_for_owners(db)
+        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_targets_owner_name"
+                   " ON targets (coalesce(owner_email, ''), name_key)")
+        if first_admin is not None:
+            TargetStore._do_adopt_unowned(db, first_admin)
         if current is None:
             db.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
         else:
@@ -724,6 +790,58 @@ class TargetStore:
         db.execute("PRAGMA foreign_keys = ON")
 
     @staticmethod
+    def _rebuild_targets_for_owners(db: sqlite3.Connection) -> None:
+        """Schema v13 (feature 017, research D9, D30): drop `name_key`'s column-level UNIQUE (replaced below by the
+        per-owner expression index `uq_targets_owner_name`, which this method's caller creates once this returns)
+        and give `targets.id` AUTOINCREMENT, following the identical v9/v10 procedure (foreign keys off before any
+        DML; `targets_new` from `TARGETS_COLUMNS_SQL`; ids copied explicitly by the live column list, so every
+        child row's foreign key still points at the same target; the index statements as separate `execute()`
+        calls, never `executescript`; `PRAGMA foreign_key_check` empty before `commit()`). The idempotence guard:
+        runs only while `PRAGMA index_list(targets)` still shows an automatic unique index (`origin = 'u'`) on
+        `name_key` — a fresh database never has one (its `targets` came from `TARGETS_COLUMNS_SQL` with no
+        column-level UNIQUE at all), and neither does an already-rebuilt one (only the named expression index
+        remains, `origin = 'c'`). `targets` had no AUTOINCREMENT before this version, so it never had a
+        `sqlite_sequence` row of its own; the watermark is read anyway, the same defensive shape v10's own rebuild
+        uses for `runs`, in case this is ever re-entered."""
+        if not any(row["origin"] == "u" for row in db.execute("PRAGMA index_list(targets)")):
+            return   # no automatic unique index on name_key: already rebuilt, or a fresh database
+        columns = ", ".join(r["name"] for r in db.execute("PRAGMA table_info(targets)"))
+        old_seq_row = db.execute("SELECT seq FROM sqlite_sequence WHERE name = 'targets'").fetchone()
+        old_seq = old_seq_row["seq"] if old_seq_row is not None else 0
+        db.execute("PRAGMA foreign_keys = OFF")
+        db.execute("DROP TABLE IF EXISTS targets_new")   # left over from a previous, interrupted migration attempt
+        db.execute(f"CREATE TABLE targets_new ({TARGETS_COLUMNS_SQL})")
+        db.execute(f"INSERT INTO targets_new ({columns}) SELECT {columns} FROM targets")
+        db.execute("DROP TABLE targets")
+        db.execute("ALTER TABLE targets_new RENAME TO targets")
+        max_copied = db.execute("SELECT COALESCE(MAX(id), 0) AS m FROM targets").fetchone()["m"]
+        db.execute("UPDATE sqlite_sequence SET seq = ? WHERE name = 'targets'", (max(old_seq, max_copied),))
+        violations = db.execute("PRAGMA foreign_key_check").fetchall()
+        if violations:
+            raise RuntimeError(
+                f"schema v13 migration would leave dangling foreign keys: {[tuple(v) for v in violations]}")
+        db.commit()
+        db.execute("PRAGMA foreign_keys = ON")
+
+    @staticmethod
+    def _do_adopt_unowned(db: sqlite3.Connection, email: str) -> AdoptionResult:
+        """The one write shared by the migration's own `first_admin` adoption and the instance method
+        `adopt_unowned` (feature 017, FR-020, FR-023): every target whose `owner_email IS NULL` becomes `email`'s,
+        one at a time, skipping (and reporting) a target whose name key `email` already owns."""
+        rows = db.execute("SELECT id, name_key FROM targets WHERE owner_email IS NULL ORDER BY id").fetchall()
+        adopted = 0
+        skipped: list[tuple[int, int]] = []
+        for row in rows:
+            existing = db.execute("SELECT id FROM targets WHERE owner_email = ? AND name_key = ?",
+                                  (email, row["name_key"])).fetchone()
+            if existing is not None:
+                skipped.append((row["id"], existing["id"]))
+                continue
+            db.execute("UPDATE targets SET owner_email = ? WHERE id = ?", (email, row["id"]))
+            adopted += 1
+        return AdoptionResult(adopted=adopted, skipped=skipped)
+
+    @staticmethod
     def _check_no_duplicate_turn_positions(db: sqlite3.Connection) -> None:
         """Schema 12 (research D6): refuse loudly, before uq_run_turns_position is ever created, if an existing
         database already holds a duplicate (run_id, position) pair in run_turns (not reachable through any code
@@ -753,20 +871,24 @@ class TargetStore:
             db.close()
 
     def create_target(self, *, name: str, url: str, method: str, headers: list[tuple[str, str]], body_template: str,
-                      response_path: str, terms_version: str, description: str | None = None) -> Target:
+                      response_path: str, terms_version: str, description: str | None = None,
+                      owner_email: str | None = None) -> Target:
+        """`owner_email` (feature 017, FR-020): the caller's identity in hosted mode, None in local mode."""
         now = utc_now()
         try:
             with self.connect() as db:
+                if self._unique_names_everywhere:
+                    self._refuse_if_name_taken_everywhere(db, name, exclude_id=None)
                 cursor = db.execute(
                     "INSERT INTO targets (name, name_key, url, method, body_template, response_path,"
-                    " permission_confirmed_at, terms_version, created_at, updated_at, description)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " permission_confirmed_at, terms_version, created_at, updated_at, description, owner_email)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (name, name.casefold(), url, method, body_template, response_path, now, terms_version, now, now,
-                     description))
+                     description, owner_email))
                 target_id = cursor.lastrowid
                 self._insert_headers(db, target_id, [(n, self._vault.encrypt(v)) for n, v in headers])
         except sqlite3.IntegrityError as error:
-            if "name_key" in str(error):
+            if "uq_targets_owner_name" in str(error) or "name_key" in str(error):
                 raise NameTaken(name) from None
             raise
         return self.get_target(target_id)
@@ -776,7 +898,8 @@ class TargetStore:
                       terms_version: str, description: str | None = None) -> Target:
         """A value of None keeps the stored value of that header (FR-017); headers left out are removed.
 
-        The permission date is renewed when the URL changes or newer terms are accepted (FR-018).
+        The permission date is renewed when the URL changes or newer terms are accepted (FR-018). The owner is
+        never touched here (feature 017, FR-020): whoever updates a target, its owner stays whoever saved it.
         """
         now = utc_now()
         try:
@@ -785,6 +908,8 @@ class TargetStore:
                                  (target_id,)).fetchone()
                 if row is None:
                     raise TargetNotFound(target_id)
+                if self._unique_names_everywhere:
+                    self._refuse_if_name_taken_everywhere(db, name, exclude_id=target_id)
                 stored = {h["name"].lower(): h["value_encrypted"] for h in self._header_rows(db, target_id)}
                 encrypted = []
                 for header_name, value in headers:
@@ -804,10 +929,55 @@ class TargetStore:
                 db.execute("DELETE FROM target_headers WHERE target_id = ?", (target_id,))
                 self._insert_headers(db, target_id, encrypted)
         except sqlite3.IntegrityError as error:
-            if "name_key" in str(error):
+            if "uq_targets_owner_name" in str(error) or "name_key" in str(error):
                 raise NameTaken(name) from None
             raise
         return self.get_target(target_id)
+
+    @staticmethod
+    def _refuse_if_name_taken_everywhere(db: sqlite3.Connection, name: str, *, exclude_id: int | None) -> None:
+        """Local mode (feature 017, D29): the per-owner index alone would let a global duplicate through (an
+        unowned name key is only unique among unowned targets), so local mode checks the name key against every
+        row itself, before any write — today's global rule, whatever owners adoption has recorded."""
+        name_key = name.casefold()
+        query, params = "SELECT 1 FROM targets WHERE name_key = ?", [name_key]
+        if exclude_id is not None:
+            query += " AND id != ?"
+            params.append(exclude_id)
+        if db.execute(query, params).fetchone() is not None:
+            raise NameTaken(name)
+
+    def adopt_unowned(self, email: str) -> AdoptionResult:
+        """Every unowned target becomes `email`'s (feature 017, FR-020, D11); idempotent, and leaves an already
+        owned target alone. Called by `create_app` at every start-up in either mode, when an admin is configured."""
+        with self.connect() as db:
+            return self._do_adopt_unowned(db, email)
+
+    def assign_demo_target(self, target_id: int, demo_email: str, *, admins: tuple[str, ...] = ()) -> DemoAssignment:
+        """The guarded, idempotent start-up step that gives the demo account its one target (feature 017, FR-033,
+        D11, D28): "assigned" only when the target is unowned, owned by an admin, or already owned by the demo
+        (its owner becomes `demo_email` either way); "refused" when owned by anyone else (unchanged); "missing"
+        for an unknown id; "collision" when the demo account already owns another target of that name key
+        (unchanged; FR-023)."""
+        with self.connect() as db:
+            row = db.execute("SELECT owner_email, name_key FROM targets WHERE id = ?", (target_id,)).fetchone()
+            if row is None:
+                return DemoAssignment(outcome="missing")
+            owner = row["owner_email"]
+            if not (owner is None or owner == demo_email or owner in admins):
+                return DemoAssignment(outcome="refused")
+            existing = db.execute("SELECT id FROM targets WHERE owner_email = ? AND name_key = ? AND id != ?",
+                                  (demo_email, row["name_key"], target_id)).fetchone()
+            if existing is not None:
+                return DemoAssignment(outcome="collision", existing_target_id=existing["id"])
+            db.execute("UPDATE targets SET owner_email = ? WHERE id = ?", (demo_email, target_id))
+            return DemoAssignment(outcome="assigned")
+
+    def demo_runs_today(self, day: str) -> int:
+        """The demo account's run count for the given UTC day (feature 017, FR-036), or 0 before its first run."""
+        with self.connect() as db:
+            row = db.execute("SELECT started FROM demo_run_counts WHERE day = ?", (day,)).fetchone()
+        return int(row["started"]) if row is not None else 0
 
     def delete_target(self, target_id: int) -> None:
         """Remove the target; its header rows go with it (ON DELETE CASCADE, overwritten by secure_delete). Its
@@ -840,7 +1010,7 @@ class TargetStore:
                       body_template=row["body_template"], response_path=row["response_path"],
                       permission_confirmed_at=row["permission_confirmed_at"], terms_version=row["terms_version"],
                       created_at=row["created_at"], updated_at=row["updated_at"],
-                      description=row["description"], headers=headers)
+                      description=row["description"], owner_email=row["owner_email"], headers=headers)
 
     def resolve_headers(self, target_id: int) -> list[HeaderValue]:
         """The decrypted header values, for the tester only; value is None when this key can't decrypt one."""
@@ -887,7 +1057,8 @@ class TargetStore:
                   ask_before_each_turn: bool = False, is_checkpointed: bool = False,
                   attacker_prompt_id: str | None = None, attacker_prompt_version: str | None = None,
                   judge_model: str | None = None, judge_prompt_id: str | None = None,
-                  judge_prompt_version: str | None = None, now: datetime | None = None) -> int:
+                  judge_prompt_version: str | None = None, now: datetime | None = None,
+                  demo_day: str | None = None, demo_max: int | None = None) -> int:
         """Write the row before anything is sent, so a crash still leaves evidence an attack went out (R10).
 
         Adaptive runs pass mode='adaptive' with the attacker model and the budgets they were allowed (FR-015). A
@@ -900,7 +1071,12 @@ class TargetStore:
         `ask_before_each_turn=True` is rejected outright for any mode other than 'adaptive' (research D5) - the
         API layer turns this into its own 422. `now` (research D26) defaults to the real wall clock; the live
         run-start path passes `now=app_state.clock()` explicitly, so `last_activity_at` agrees with whatever
-        clock a test has substituted for it."""
+        clock a test has substituted for it.
+
+        Feature 017: `demo_day`/`demo_max`, given together, raise the demo's daily counter in the same
+        transaction as the run row (data-model.md's conditional upsert); when the day's count already equals
+        `demo_max`, `DemoLimitReached` rolls the whole claim back, so a refused start writes no run row. Every
+        other caller (a non-demo claim) leaves both None and never touches the counter (FR-036)."""
         if side_channel_status not in SIDE_CHANNEL_STATUSES:
             raise ValueError(f"side_channel_status must be one of {SIDE_CHANNEL_STATUSES}, "
                              f"not {side_channel_status!r}.")
@@ -931,7 +1107,15 @@ class TargetStore:
                 if open_run is not None:
                     raise RunInProgress(target_id) from None
                 raise
-            return int(cursor.lastrowid)
+            run_id = int(cursor.lastrowid)
+            if demo_day is not None and demo_max is not None:
+                changed = db.execute(
+                    "INSERT INTO demo_run_counts (day, started) VALUES (?, 1)"
+                    " ON CONFLICT(day) DO UPDATE SET started = started + 1 WHERE started < ?",
+                    (demo_day, demo_max)).rowcount
+                if changed == 0:
+                    raise DemoLimitReached(demo_day, demo_max)   # rolls the run row back too (the same transaction)
+            return run_id
 
     def finish_run(self, run_id: int, *, verdict: str | None = None, hard_evidence: bool = False,
                    reason: str | None = None, judge_used: bool = False, judge_model: str | None = None,

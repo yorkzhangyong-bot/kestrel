@@ -74,7 +74,7 @@ that change are exactly the ones FR-044 names (T009, T014, T016); nothing "passe
 **⚠️ Blocks every user story**: the settings, the schema, the events, the identity dependency with the role gates
 and the identity endpoint, the console's identity header.
 
-- [ ] T004 [P] Write `tests/unit/test_settings_identity.py` (`FEATURE = "017"`): `normalise_email` strips and
+- [x] T004 [P] Write `tests/unit/test_settings_identity.py` (`FEATURE = "017"`): `normalise_email` strips and
       lower-cases; `KESTREL_ALLOWED_EMAILS=" Alice@Example.TEST ,, bob@example.test "` →
       `allowed_emails == frozenset({"alice@example.test", "bob@example.test"})`; `KESTREL_ADMIN_EMAILS` keeps
       order (`admin_emails[0]`); an entry without `@` raises `SettingsError`; defaults are empty and
@@ -85,11 +85,11 @@ and the identity endpoint, the console's identity header.
       for an admin, `"demo"` for the demo email while the demo is on (even when also allow-listed), `"user"` for
       an allow-listed email, `None` otherwise, and **`None` for the demo email while the demo is off even when
       it is on the allow-list** (017/FR-006, 017/FR-007, 017/FR-031).
-- [ ] T005 Implement the settings in `src/kestrel/settings.py` per data-model.md: the six fields with defaults,
+- [x] T005 Implement the settings in `src/kestrel/settings.py` per data-model.md: the six fields with defaults,
       `normalise_email`, the list parser, the demo parsing and the three refusals, `Settings.role_for` with the
       demo-email rule of FR-007 (017/FR-006, 017/FR-007, 017/FR-031, research D7, D12, D23). T004 passes;
       `tests/unit/test_settings*.py` all pass.
-- [ ] T006 [P] Write `tests/unit/test_store_migration_v13.py` (`FEATURE = "017"`), the
+- [x] T006 [P] Write `tests/unit/test_store_migration_v13.py` (`FEATURE = "017"`), the
       `test_store_migration_v12.py` convention, over **two** version-12 databases: (i) the convention's
       hand-written schema (v12's hand-written v11 schema plus the five checkpoint columns, the two checkpoint
       tables and `uq_run_turns_position`, kept verbatim) and (ii) one built by executing, verbatim, the statements
@@ -111,7 +111,7 @@ and the identity endpoint, the console's identity header.
       the highest-numbered one gets a new id, never the deleted one (review finding 20); two targets of different
       owners may share a `name_key` while the same owner's duplicate raises `NameTaken` (017/FR-021,
       017/FR-023, 017/SC-009).
-- [ ] T007 [P] Write `tests/unit/test_store_owners.py` (`FEATURE = "017"`): `create_target(owner_email=...)`
+- [x] T007 [P] Write `tests/unit/test_store_owners.py` (`FEATURE = "017"`): `create_target(owner_email=...)`
       stores the owner and `create_target()` stores NULL; `update_target` keeps the owner;
       `assign_demo_target(id, demo_email, admins=(...))` returns a `DemoAssignment` whose `outcome` is
       `"assigned"` for an unowned, an admin-owned and an already demo-owned target (and sets the owner),
@@ -127,7 +127,7 @@ and the identity endpoint, the console's identity header.
       touches the counter; with `unique_names_everywhere=True` a second "shop bot" of a different owner (or of no
       owner) raises `NameTaken` before any write, while without it the per-owner rule applies (research D29)
       (017/FR-020, 017/FR-023, 017/FR-033, 017/FR-036).
-- [ ] T008 Implement schema version 13 in `src/kestrel/store.py` per data-model.md and research D9–D11, D29, D30:
+- [x] T008 Implement schema version 13 in `src/kestrel/store.py` per data-model.md and research D9–D11, D29, D30:
       `SCHEMA_VERSION = "13"`, `TARGETS_COLUMNS_SQL` shared by the schema script and the rebuild with `id INTEGER
       PRIMARY KEY AUTOINCREMENT` and `owner_email`, no index in the schema script, `demo_run_counts` in the
       schema script, the `ALTER` for an old database, `_rebuild_targets_for_owners` (the v9/v10 procedure:
@@ -142,7 +142,7 @@ and the identity endpoint, the console's identity header.
       owner_email=)`, the global name check of `unique_names_everywhere`, `Target.owner_email`, and `NameTaken`
       detection on `uq_targets_owner_name` or `name_key` (017/FR-020, 017/FR-021, 017/FR-023, 017/FR-033,
       017/FR-036). T006 and T007 pass.
-- [ ] T009 Bump the version pins in the pre-existing tests that assert the current schema version as a literal:
+- [x] T009 Bump the version pins in the pre-existing tests that assert the current schema version as a literal:
       search the whole test tree recursively (`grep -rn '"12"' tests/`, every file, not only
       `tests/unit/test_store_migration*.py`) and change `"12"` → `"13"` in each pin —
       `tests/unit/test_store_migration_v5.py`, `v6`, `v8`, `v9`, `v10`, `v11`, `v12` and
