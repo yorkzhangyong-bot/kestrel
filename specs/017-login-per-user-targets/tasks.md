@@ -504,7 +504,7 @@ pre-existing suites.
 - [x] T034 [P] [US5] Set `KESTREL_MODE: "local"` on the Streamlit server's `env` in `playwright.config.ts` and run
       `npx playwright test --list` (and locally `npx playwright test --workers=2` when the HS-code target's model
       is reachable) to confirm the suite is unchanged (017/FR-044).
-- [ ] T035 [US5] Write `tests/e2e/test_us017_demo.py` (`FEATURE = "017"`, `pytestmark = pytest.mark.e2e`) per
+- [x] T035 [US5] Write `tests/e2e/test_us017_demo.py` (`FEATURE = "017"`, `pytestmark = pytest.mark.e2e`) per
       research D19: the `hs_target` session fixture; a `HostMapTransport(httpx.AsyncBaseTransport)` that
       rewrites `hs-target.test:<port>` to `127.0.0.1:<port>` before delegating to a real `httpx.AsyncHTTPTransport`,
       and a resolver returning a public address for `hs-target.test`; hosted settings with `OPENROUTER_API_KEY`,
