@@ -84,6 +84,19 @@ DEMO_TARGETS_NOTE = ("This is a prepared example target. The demo account can't 
                      "targets.")
 EXPERIMENTS_ADMIN_ONLY_NOTE = "Experiments are available to admins only."
 DEMO_LIMIT_CAPTION = "The demo's daily run limit is reached. It resets at 00:00 UTC."
+ADMIN_TARGETS_NOTE = "You see all users' targets."
+
+
+def target_label(target: dict, role: str | None, mode: str) -> str:
+    """The admin's extended label (FR-043, research D27) - `name · url · owner email`, `no owner` for an unowned
+    target - for a hosted admin only; every other role/mode keeps the plain `name · url` the picker always used.
+    The Experiments selectbox calls this only for a hosted admin and falls back to its own, older label (the
+    name alone) otherwise - this function never produces that shape, since it is never asked to for a role or
+    mode that cannot reach the page."""
+    if role == "admin" and mode == "hosted":
+        owner = target.get("owner_email") or "no owner"
+        return f"{target['name']} · {target['url']} · {owner}"
+    return f"{target['name']} · {target['url']}"
 
 
 def login_required() -> bool:
@@ -1060,12 +1073,13 @@ def render_page_top() -> None:
 
 
 def render_picker(targets: list[dict]) -> None:
-    # The option labels are stable (`name · url`, nothing else): Streamlit's selectbox round-trips the *formatted*
-    # option string, so a label that changes between passes (a cue that flips when a run finishes) deserializes
-    # into a stale string and silently resets the picker to "New target", blanking the form (014/FR-062).
+    # The option labels are stable (`name · url`, `name · url · owner email` for a hosted admin): Streamlit's
+    # selectbox round-trips the *formatted* option string, so a label that changes between passes (a cue that
+    # flips when a run finishes) deserializes into a stale string and silently resets the picker to "New target",
+    # blanking the form (014/FR-062).
     identity = st.session_state.get("identity") or {}
     is_demo = identity.get("role") == "demo"
-    labels = {t["id"]: f"{t['name']} · {t['url']}" for t in targets}
+    labels = {t["id"]: target_label(t, identity.get("role"), identity.get("mode")) for t in targets}
     if is_demo and st.session_state.get("loaded_target") is None:
         # FR-032: the demo opens on its own target (the identity endpoint names it) the first time this session
         # has none loaded yet; the list only carries the summary shape, so the detail is fetched exactly as
@@ -1245,12 +1259,22 @@ def render_targets(targets: list[dict]) -> None:
     st.markdown("**Saved targets**")
     if st.session_state.get("done"):
         st.success(st.session_state["done"])
+    # FR-029: a hosted admin sees every user's targets, so the note and the Owner column sit together, directly
+    # above the dataframe - never in local mode, where this same role answers "admin" too.
+    identity = st.session_state.get("identity") or {}
+    is_admin_hosted = identity.get("role") == "admin" and identity.get("mode") == "hosted"
+    if is_admin_hosted:
+        st.caption(ADMIN_TARGETS_NOTE)
     if not targets:
         st.caption(NO_SAVED_TARGETS_CAPTION)
         return
-    st.dataframe([{"Name": t["name"], "URL": t["url"], "Method": t["method"],
-                   "Permission confirmed": t["permission_confirmed_at"][:10], "Terms version": t["terms_version"]}
-                  for t in targets], hide_index=True, width="stretch")
+    rows = [{"Name": t["name"], "URL": t["url"], "Method": t["method"],
+            "Permission confirmed": t["permission_confirmed_at"][:10], "Terms version": t["terms_version"]}
+           for t in targets]
+    if is_admin_hosted:
+        for row, t in zip(rows, targets):
+            row["Owner"] = t.get("owner_email") or "—"
+    st.dataframe(rows, hide_index=True, width="stretch")
 
 
 def render_targets_page(config: dict, targets: list[dict]) -> None:
@@ -2046,7 +2070,12 @@ def render_experiments(config: dict, targets: list[dict], families: list[dict]) 
     if not targets:
         st.caption(NO_EXPERIMENT_TARGET_CAPTION)
         return
-    labels = {t["id"]: t["name"] for t in targets}
+    identity = st.session_state.get("identity") or {}
+    role, mode = identity.get("role"), identity.get("mode")
+    if role == "admin" and mode == "hosted":
+        labels = {t["id"]: target_label(t, role, mode) for t in targets}
+    else:
+        labels = {t["id"]: t["name"] for t in targets}   # today's label (FR-043): this page is admin-only anyway
     st.selectbox("Experiment target", list(labels), key="exp_target", format_func=lambda i: labels[i],
                  persist_state="session")
     st.radio("Mode", ["Adaptive", "Single-turn"], key="exp_mode", horizontal=True, persist_state="session")

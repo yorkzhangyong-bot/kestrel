@@ -439,7 +439,7 @@ labels, and alone can use Experiments; local mode shows none of it.
 
 **Independent Test**: `tests/integration/test_api_admin.py` and `tests/integration/test_ui_identity_roles.py`.
 
-- [ ] T027 [P] [US3] Write `tests/integration/test_api_admin.py` (`FEATURE = "017"`): the admin's `GET
+- [x] T027 [P] [US3] Write `tests/integration/test_api_admin.py` (`FEATURE = "017"`): the admin's `GET
       /api/targets` lists A's and B's targets with `owner_email` filled (the normalised emails) and an unowned
       target with `owner_email` null, while A's own list carries `owner_email` null (017/FR-028); the admin
       reads, updates (owner unchanged), lists runs of, reports on, replays, resumes, stops and decides on A's
@@ -448,7 +448,7 @@ labels, and alone can use Experiments; local mode shows none of it.
       fixture built the same way, never against a second call that would see changed state (review finding 16c)
       (017/FR-028, 017/SC-008); in local mode (`settings.mode == "local"`, no headers) every target carries
       `owner_email` null (017/FR-028). Fails before T029.
-- [ ] T028 [P] [US3] Write `tests/integration/test_ui_identity_roles.py` (`FEATURE = "017"`) over
+- [x] T028 [P] [US3] Write `tests/integration/test_ui_identity_roles.py` (`FEATURE = "017"`) over
       `AppTest.from_file("ui/app.py")` with the `signed_in` fixture and `get_me` stubbed per role, element counts
       scoped to `at.main`: the hosted admin's Targets page shows one extra `caption` (the note, located as the
       caption directly above the Saved targets dataframe) and the dataframe's columns include `"Owner"` with
@@ -465,7 +465,7 @@ labels, and alone can use Experiments; local mode shows none of it.
       picker labels are `f"{name} · {url}"` and the Experiments labels are today's names; no label changes between
       two runs for the same role (017/FR-043); the sidebar shows the email `text` and `logout_button` for every
       role in hosted mode (017/FR-017). Fails before T029.
-- [ ] T029 [US3] Implement the admin surfaces in `ui/screen.py`: `target_label(target, role, mode)` — the one
+- [x] T029 [US3] Implement the admin surfaces in `ui/screen.py`: `target_label(target, role, mode)` — the one
       function the picker and the Experiments selectbox format with (research D27) — the `ADMIN_TARGETS_NOTE`
       caption and the Owner column in `render_targets` for a hosted admin only, the Experiments selectbox
       labelled through `target_label` (017/FR-028, 017/FR-029, 017/FR-043). T027 and T028 pass.
