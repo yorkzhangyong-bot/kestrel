@@ -12,7 +12,7 @@ import pytest
 
 from kestrel.api.main import load_terms
 from kestrel.store import TargetStore
-from tests.support import StubJudge, fixture_library
+from tests.support import StubJudge, fixture_library, model_settings, real_attacker, real_judge
 
 FEATURE = "017"
 
@@ -228,3 +228,66 @@ def test_an_unowned_target_is_visible_only_to_an_admin(api):
     assert api.get(f"/api/targets/{target['id']}", headers=headers(ALICE)).status_code == 404
     assert api.get(f"/api/targets/{target['id']}", headers=headers(BOB)).status_code == 404
     assert api.get(f"/api/targets/{target['id']}", headers=headers(ADMIN)).status_code == 200
+
+
+# ---- the owner check on a genuinely PAUSED and a genuinely LEASED run (review finding 7c) ----
+
+
+def _run_calls(api, run_id: int, email: str) -> list:
+    return [
+        api.post(f"/api/runs/{run_id}/decision", json={"turn": 2, "decision": "approve"}, headers=headers(email)),
+        api.post(f"/api/runs/{run_id}/decision", json={"turn": 2, "decision": "stop"}, headers=headers(email)),
+        api.post(f"/api/runs/{run_id}/resume", headers=headers(email)),
+        api.post(f"/api/runs/{run_id}/stop", headers=headers(email)),
+        api.get(f"/api/runs/{run_id}", headers=headers(email)),
+        api.get(f"/api/runs/{run_id}/log", headers=headers(email)),
+        api.post(f"/api/runs/{run_id}/replay", headers=headers(email)),
+    ]
+
+
+@pytest.fixture
+def paused(make_client, hosted_settings, model_transport):
+    """A real, adaptive run genuinely paused at turn 2 (`ask_before_each_turn`), owned by Alice - the owner-scoped
+    contract table's own answers (test_api_identity.py) are proven on finished or never-driven rows only; this is
+    the one shape SC-008's "an admin's action succeeds exactly as the owner's" needs a *real* advance to prove,
+    not just a 409 refusal."""
+    settings = dataclasses.replace(model_settings(hosted_settings), api_token=TOKEN,
+                                   allowed_emails=frozenset({ALICE, BOB}), admin_emails=(ADMIN,),
+                                   adaptive_max_turns=6)
+    model_transport.attacker_message = "<drafted placeholder>"
+    model_transport.verdict = "failed"
+    api = make_client(settings, transport=model_transport.transport, library=fixture_library(),
+                      judge=real_judge(model_transport), attacker=real_attacker(model_transport))
+    target = save_as(api, ALICE)
+    started = api.post("/api/runs", json={"target_id": target["id"], "family": "system_prompt_leak",
+                                          "mode": "adaptive", "ask_before_each_turn": True}, headers=headers(ALICE))
+    assert started.status_code == 201, started.text
+    body = started.json()
+    assert body["run_state"] == "paused" and body["pending_turn"]["turn"] == 2, body
+    return api, target, body, model_transport
+
+
+def test_a_genuinely_paused_run_answers_bob_and_the_demo_not_found_and_stays_paused(paused):
+    api, target, body, transport = paused
+    run_id = body["id"]
+    sent_before = len(transport.target_requests())
+    for email in (BOB,):   # this file has no demo identity configured; the demo's own answer is proven in
+        real = _run_calls(api, run_id, email)   # test_api_demo.py - Bob's alone is in scope here.
+        missing = _run_calls(api, MISSING_ID, email)
+        for r, m in zip(real, missing):
+            assert r.status_code == m.status_code == 404, (email, r.status_code, r.text)
+            assert _normalize_id(r.json(), run_id) == _normalize_id(m.json(), run_id)
+    assert len(transport.target_requests()) == sent_before   # nothing sent for Bob
+    still = api.get(f"/api/runs/{run_id}", headers=headers(ALICE)).json()
+    assert still["run_state"] == "paused" and still["status"] == "in_progress"
+
+
+def test_a_leased_run_answers_bob_not_found_never_run_executing(paused):
+    api, target, body, transport = paused
+    run_id = body["id"]
+    api.app.state.leases.add(run_id)
+    try:
+        for response in _run_calls(api, run_id, BOB):
+            assert response.status_code == 404, response.text
+    finally:
+        api.app.state.leases.discard(run_id)

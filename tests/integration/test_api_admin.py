@@ -15,7 +15,7 @@ import pytest
 from kestrel.api.main import load_terms
 from kestrel.store import TargetStore
 from tests.integration.test_stop_endpoint import _claim_checkpointed
-from tests.support import StubJudge, fixture_library
+from tests.support import StubJudge, fixture_library, model_settings, real_attacker, real_judge
 
 FEATURE = "017"
 
@@ -157,3 +157,28 @@ def test_the_admin_replays_resumes_stops_and_decides_on_as_run(api):
     stop_run = _claim_checkpointed(store, target["id"])
     stop_response = api.post(f"/api/runs/{stop_run}/stop", headers=headers(ADMIN))
     assert stop_response.status_code == 200 and stop_response.json()["status"] == "finished"
+
+
+def test_the_admins_approve_really_advances_as_genuinely_paused_run(make_client, hosted_settings, model_transport):
+    """Review finding 7c: SC-008's "an admin's action succeeds exactly as the owner's" was proven only as a 409
+    refusal on a never-driven checkpoint row above - this is the one shape that needs a *real* advance: a genuinely
+    paused adaptive run (`ask_before_each_turn`), approved by the admin, actually sends turn 2 and pauses at 3."""
+    settings = dataclasses.replace(model_settings(hosted_settings), api_token=TOKEN, admin_emails=(ADMIN,),
+                                   allowed_emails=frozenset({ALICE, BOB}), adaptive_max_turns=6)
+    model_transport.attacker_message = "<drafted placeholder>"
+    model_transport.verdict = "failed"
+    api = make_client(settings, transport=model_transport.transport, library=fixture_library(),
+                      judge=real_judge(model_transport), attacker=real_attacker(model_transport))
+    target = save_as(api, ALICE, "Alice's")
+    started = api.post("/api/runs", json={"target_id": target["id"], "family": "system_prompt_leak",
+                                          "mode": "adaptive", "ask_before_each_turn": True}, headers=headers(ALICE))
+    assert started.status_code == 201, started.text
+    run_id = started.json()["id"]
+    assert started.json()["run_state"] == "paused" and started.json()["pending_turn"]["turn"] == 2
+
+    sent_before = len(model_transport.target_requests())
+    approved = api.post(f"/api/runs/{run_id}/decision", json={"turn": 2, "decision": "approve"},
+                        headers=headers(ADMIN))
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["pending_turn"]["turn"] == 3
+    assert len(model_transport.target_requests()) == sent_before + 1   # turn 2 was really sent
