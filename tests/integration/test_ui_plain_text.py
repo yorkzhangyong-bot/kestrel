@@ -2,6 +2,7 @@
 evidence detail, a log line, a memory summary, a pending message and a connection-test reply and detail, each
 carrying markup and a script tag, appear only in text or code elements on the Targets page (the connection
 test), the Attack page (the run view) and the Results page (the opened run, the Profile tab, the Log)."""
+import html
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -137,6 +138,70 @@ def test_the_opened_run_profile_and_log_on_results_are_plain_text_only(api):  # 
     at = at.selectbox(key="open_run").select(7).run()
     assert_only_plain(at, ["message1", "reply1", "note1", "message2", "reply2", "reason", "detail", "log",
                            "summary"])
+
+
+def test_the_bubbles_and_panels_show_run_text_as_plain_text_only(api):  # FR-041, SC-005
+    """Part 2 (016/FR-019, FR-024, FR-025): the hostile strings reach the screen through the chat bubbles (the
+    attacker message, the reply, the judge note), the pending bubble, the evidence expander, the Results opened
+    run and the Profile summaries - still only as text or code, never in a bubble's caption or badge."""
+    import screen
+    at = loaded()
+    at.session_state["run_result"] = FINISHED
+    at = at.run()
+    bubbles = at.get("chat_message")
+    assert len(bubbles) == 2 * len(FINISHED["turns"])
+    for index, turn in enumerate(FINISHED["turns"]):
+        attacker, agent = bubbles[2 * index], bubbles[2 * index + 1]
+        assert [c.value for c in attacker.code] == [turn["attacker_message"]]
+        assert [c.value for c in agent.code] == [turn["reply_text"]]
+        if turn["judge_progress"]:
+            assert turn["judge_progress"] in [t.value for t in agent.text]
+        for element in (*agent.caption, *agent.markdown, *attacker.caption, *attacker.markdown):
+            assert "<script>" not in element.value and "evil.test" not in element.value
+    panel = [e for e in at.expander if e.label.startswith(screen.EVIDENCE_LABEL)]
+    assert len(panel) == 1 and "<script>" not in panel[0].label
+    assert hostile("detail") in [t.value for t in panel[0].text]
+
+    at.session_state["run_result"] = PAUSED
+    at = at.run()
+    pending = at.get("chat_message")[-1]
+    assert [c.value for c in pending.code] == [hostile("pending")]
+    assert all("<script>" not in c.value for c in pending.caption)
+
+
+def test_badges_tiles_and_the_status_bar_carry_only_labels_and_escaped_values(api, monkeypatch):  # FR-042, SC-005
+    """The HTML sites take no run-derived text (016/FR-042): every badge markdown value is exactly one of the
+    eight labels' badges; the status bar and the heat map carry only the escaped forms of the target name and
+    the class name fed in; no raw tag reaches any markdown value."""
+    import screen
+    hostile_name = "<b>Evil</b> agent <img src=x onerror=alert(1)>"
+    hostile_class = "Misinformation <b>x</b><img src=y onerror=alert(2)>"
+    monkeypatch.setattr(api_client, "list_targets", lambda: [{**SUMMARY, "name": hostile_name}])
+    monkeypatch.setattr(api_client, "get_target", lambda target_id: {**DETAIL, "name": hostile_name})
+    monkeypatch.setattr(screen, "OWASP_CLASSES", [(code, hostile_class if code == "LLM09" else name)
+                                                  for code, name in screen.OWASP_CLASSES])
+    badges_allowed = {screen.badge_html(label) for label in screen.LABELS}
+
+    at = loaded()
+    at.session_state["run_result"] = FINISHED
+    at = at.run()
+    badges = [m.value for m in at.markdown if 'class="kbadge"' in m.value]   # the CSS block names the rule too
+    assert badges and set(badges) <= badges_allowed
+
+    at = at.switch_page("views/results.py").run()
+    at = at.selectbox(key="open_run").select(7).run()
+    badges = [m.value for m in at.markdown if 'class="kbadge"' in m.value]   # the CSS block names the rule too
+    assert badges and set(badges) <= badges_allowed
+    bars = [m.value for m in at.markdown if 'class="kbar"' in m.value]
+    grids = [m.value for m in at.markdown if 'class="kgrid"' in m.value]
+    assert len(bars) == 1 and len(grids) == 1
+    assert html.escape(hostile_name, quote=True) in bars[0]
+    assert html.escape(hostile_class, quote=True) in grids[0]
+    for value in (m.value for m in at.markdown):
+        assert "<img" not in value and "<b>Evil</b>" not in value and "<b>x</b>" not in value
+    # The table's Verdict cells and the recent-run labels are the label words, never markup.
+    verdicts = at.dataframe[0].value["Verdict"].tolist()
+    assert all(cell.split(" · ")[0] in screen.LABELS or cell == screen.IN_PROGRESS_TEXT for cell in verdicts)
 
 
 def test_the_connection_test_reply_and_detail_are_plain_text_only(api):  # FR-041, SC-005

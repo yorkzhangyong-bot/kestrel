@@ -8,8 +8,8 @@ from pathlib import Path
 FEATURE = "016"
 
 UI_DIR = Path(__file__).resolve().parents[2] / "ui"
-# Part 1: the static CSS block and the status bar; part 2 adds heat_map and badge (contracts/safety.md).
-HTML_SITES = {"inject_css", "status_bar"}
+# The four HTML sites of contracts/safety.md: the static CSS block, the status bar, the heat map and the badge.
+HTML_SITES = {"inject_css", "status_bar", "heat_map", "badge"}
 API_FUNCTIONS = {"get_config", "test_connection", "list_targets", "save_target", "get_target", "update_target",
                  "delete_target", "attack_families", "attack_prompts", "run_attack", "resume_run", "decide_run",
                  "stop_run", "list_runs", "get_run", "replay_run", "get_run_log", "get_profile", "get_report",
@@ -142,7 +142,7 @@ def test_the_screen_reads_only_the_allow_listed_api_client_names():  # FR-056
                     and node.value.id == "api_client":
                 reads.add(node.attr)
     assert reads <= API_ALLOWED, reads - API_ALLOWED
-    assert API_FUNCTIONS <= reads | {"list_experiments"}   # part 2 adds the past-experiments table
+    assert API_FUNCTIONS <= reads   # every allow-listed function is read somewhere under ui/
 
 
 def test_the_api_client_defines_exactly_the_allow_list():  # FR-056

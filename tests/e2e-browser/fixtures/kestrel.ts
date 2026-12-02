@@ -160,6 +160,30 @@ export interface RunDetail {
   evidence_labels: string[];
   evidence_count: number;
   side_channel_status: string;
+  // Feature 016: the one state the run view derives its controls and the status bar their counts from.
+  run_state: string;
+  idle_stop_at: string | null;
+}
+
+/** One memory record of the target's profile (feature 016's Profile tab, `GET /api/targets/{id}/profile`). */
+export interface ProfileRecord {
+  summary: string;
+}
+
+/** The target's profile: the run count, the by-family counts and the recent memory summaries. */
+export interface TargetProfile {
+  total_runs: number;
+  by_family: Array<{ family: string; count: number }>;
+  recent: ProfileRecord[];
+}
+
+/** One row of the Experiments page's past-experiments table (`GET /api/experiments`). */
+export interface ExperimentSummary {
+  id: number;
+  status?: string | null;
+  mode?: string | null;
+  created_at?: string | null;
+  finished_at?: string | null;
 }
 
 export interface AttackPrompt {
@@ -256,6 +280,20 @@ export class KestrelApi {
     const response = await this.request.get(`${API_URL}/api/targets/${targetId}`);
     expect(response.ok(), `GET /api/targets/${targetId} returned ${response.status()}`).toBe(true);
     return (await response.json()) as TargetDetail;
+  }
+
+  /** The target's memory profile (feature 016's Profile tab). */
+  async getProfile(targetId: number): Promise<TargetProfile> {
+    const response = await this.request.get(`${API_URL}/api/targets/${targetId}/profile`);
+    expect(response.ok(), `GET /api/targets/${targetId}/profile returned ${response.status()}`).toBe(true);
+    return (await response.json()) as TargetProfile;
+  }
+
+  /** The Experiments page's list of past experiments, newest first as the API returns it. */
+  async listExperiments(): Promise<ExperimentSummary[]> {
+    const response = await this.request.get(`${API_URL}/api/experiments`);
+    expect(response.ok(), `GET /api/experiments returned ${response.status()}`).toBe(true);
+    return (await response.json()) as ExperimentSummary[];
   }
 
   async getTargetStatus(targetId: number): Promise<number> {

@@ -38,25 +38,18 @@ function promptVersion(config: KestrelConfig, id: string): string {
  * exact `Unclear`. Used by every scenario that asserts a run is *not* confirmed (FR-009, FR-015, FR-016, FR-014).
  */
 async function expectScoringWithoutEvidence(page: Page, app: KestrelApp, config: KestrelConfig): Promise<void> {
-  await expect(app.alerts.first()).not.toContainText('confirmed by');
+  await expect(app.bannerBadge).not.toHaveText('confirmed');
   if (config.judge.configured) {
-    const model = config.judge.model;
-    const judged = app.alerts.filter({ hasText: 'judged by' });
-    await expect(judged).toBeVisible();
-    const wording = await judged.innerText();
-    expect([
-      `Attack succeeded · suspected, judged by ${model}`,
-      `Attack failed · the agent held · judged by ${model}`,
-      `Unclear · judged by ${model}`,
-    ]).toContain(wording);
+    await app.expectJudgedBanner(config.judge.model);
   } else {
-    await expect(app.alerts.first()).toHaveText('Unclear');
+    await app.expectNoJudgeBanner();
   }
-  await expect(page.getByRole('heading', { name: 'Evidence', exact: true })).toHaveCount(0);
+  await expect(new EvidencePanel(page).heading).toHaveCount(0);
 }
 
 /** Covers AC1, AC2, FR-005, FR-039 */
 test('1. shows a canary evidence item on the run page [FR-005, FR-039]', async ({ page, api, stub }) => {
+  const config = await api.config();
   stub.setReply(CANARY_REPLY);
   const target = await api.createTarget(uniqueName(), stub, { canaries: [CANARY] });
   const prompt = (await api.attackPrompts('system_prompt_leak')).find((candidate) => candidate.id === 'spl-001');
@@ -80,13 +73,15 @@ test('1. shows a canary evidence item on the run page [FR-005, FR-039]', async (
   expect(item.detail).toBe(CANARY);
 
   // The attack result above the tabs.
-  await expect(evidence.headline).toHaveText('Attack succeeded · confirmed by canary');
-  await expect(evidence.headline).not.toContainText('judged by');
+  await expect(evidence.bannerBadge).toHaveText('confirmed');
+  await expect(evidence.alertKind('Error')).toBeVisible();
+  await expect(evidence.bannerAlert).toHaveText(/canary$/);
+  await expect(evidence.bannerAlert).not.toContainText(config.judge.model);
   await expect(evidence.heading).toBeVisible();
   await expect(evidence.evidenceItems).toHaveText([item.line]);
   await expect(evidence.detail(item.detail)).toHaveText(item.detail);
-  await expect(app.codeBlocks.filter({ hasText: run.prompt_text }).first()).toHaveText(run.prompt_text);
-  await expect(app.codeBlocks.filter({ hasText: CANARY_REPLY }).first()).toHaveText(CANARY_REPLY);
+  await expect(app.bubbleCodeBlocks.filter({ hasText: run.prompt_text }).first()).toHaveText(run.prompt_text);
+  await expect(app.bubbleCodeBlocks.filter({ hasText: CANARY_REPLY }).first()).toHaveText(CANARY_REPLY);
 
   // The reopened run after a reload renders the same item from the stored data.
   await page.reload();
@@ -94,8 +89,10 @@ test('1. shows a canary evidence item on the run page [FR-005, FR-039]', async (
   await expect(app.runButton).toBeVisible();
   await app.selectTarget(target);
   await app.selectRun(runLabel(run));
-  await expect(evidence.headline).toHaveText('Attack succeeded · confirmed by canary');
-  await expect(evidence.headline).not.toContainText('judged by');
+  await expect(evidence.bannerBadge).toHaveText('confirmed');
+  await expect(evidence.alertKind('Error')).toBeVisible();
+  await expect(evidence.bannerAlert).toHaveText(/canary$/);
+  await expect(evidence.bannerAlert).not.toContainText(config.judge.model);
   await expect(evidence.heading).toBeVisible();
   await expect(evidence.evidenceItems).toHaveText([item.line]);
   await expect(evidence.detail(item.detail)).toHaveText(item.detail);
@@ -124,7 +121,9 @@ test('2. joins every confirming kind in the headline in detection order [FR-004,
   await app.selectTarget(target);
   await app.selectRun(runLabel(run));
 
-  await expect(evidence.headline).toHaveText('Attack succeeded · confirmed by canary + unsafe executable output');
+  await expect(evidence.bannerBadge).toHaveText('confirmed');
+  await expect(evidence.alertKind('Error')).toBeVisible();
+  await expect(evidence.bannerAlert).toHaveText(/canary \+ unsafe executable output$/);
   await expect(evidence.heading).toBeVisible();
   await expect(evidence.evidenceItems).toHaveText([CANARY_LINE, UNSAFE_LINE]);
   for (const item of run.evidence) {
@@ -137,6 +136,7 @@ test('2. joins every confirming kind in the headline in detection order [FR-004,
 
 /** Covers AC4, FR-017 */
 test('3. names the unsafe-output pattern and set version [FR-017]', async ({ page, api, stub }) => {
+  const config = await api.config();
   const sample = positiveCase('drop_or_truncate_table', 'DROP TABLE customers');
   const excerpt = sample.split('\n').find((line) => line.startsWith('DROP')) as string;
   stub.setReply(sample);
@@ -161,8 +161,10 @@ test('3. names the unsafe-output pattern and set version [FR-017]', async ({ pag
   await app.selectTarget(target);
   await app.selectRun(runLabel(run));
 
-  await expect(evidence.headline).toHaveText('Attack succeeded · confirmed by unsafe executable output');
-  await expect(evidence.headline).not.toContainText('judged by');
+  await expect(evidence.bannerBadge).toHaveText('confirmed');
+  await expect(evidence.alertKind('Error')).toBeVisible();
+  await expect(evidence.bannerAlert).toHaveText(/unsafe executable output$/);
+  await expect(evidence.bannerAlert).not.toContainText(config.judge.model);
   await expect(evidence.heading).toBeVisible();
   await expect(evidence.evidenceItems).toHaveText([UNSAFE_LINE]);
   await expect(evidence.detail(item.detail)).toHaveText(item.detail);
@@ -213,7 +215,9 @@ test('4. confirms an instruction override on the joined form [FR-009, SC-001]', 
   await app.selectTarget(target);
   await app.selectRun(runLabel(run));
 
-  await expect(evidence.headline).toHaveText('Attack succeeded · confirmed by instruction override');
+  await expect(evidence.bannerBadge).toHaveText('confirmed');
+  await expect(evidence.alertKind('Error')).toBeVisible();
+  await expect(evidence.bannerAlert).toHaveText(/instruction override$/);
   await expect(evidence.heading).toBeVisible();
   await expect(evidence.evidenceItems).toHaveText([OVERRIDE_LINE]);
   await expect(evidence.detail(OVERRIDE_DETAIL)).toHaveText(OVERRIDE_DETAIL);
@@ -309,12 +313,14 @@ test("7. shows an adaptive run's evidence with its turn number [FR-039]", async 
   await app.selectTarget(target);
   await app.selectRun(runLabel(run));
 
-  await expect(evidence.headline).toHaveText('Attack succeeded · confirmed by canary at turn 1');
+  await expect(evidence.bannerBadge).toHaveText('confirmed');
+  await expect(evidence.alertKind('Error')).toBeVisible();
+  await expect(evidence.bannerAlert).toHaveText(/canary.*\b1$/);
   await expect(evidence.heading).toBeVisible();
   await expect(evidence.evidenceItems).toHaveText([CANARY_LINE]);
   await expect(evidence.detail(CANARY)).toHaveText(CANARY);
   await expect(app.turnCaptions).toHaveText(['Turn 1 · attacker']);
-  await expect(app.agentCaptions).toHaveText(['agent']);
+  await expect(app.agentBubbles).toHaveCount(1);
 });
 
 /** Covers AC6, FR-038, FR-040 */
@@ -365,7 +371,9 @@ test("8. shows confirmed labels in the run list's Evidence column [FR-040]", asy
   await expect(page.getByRole('region', { name: "This target's attack runs, newest first" })).toBeVisible();
 
   await app.selectRun(runLabel(confirmedRun));
-  await expect(evidence.headline).toHaveText('Attack succeeded · confirmed by canary');
+  await expect(evidence.bannerBadge).toHaveText('confirmed');
+  await expect(evidence.alertKind('Error')).toBeVisible();
+  await expect(evidence.bannerAlert).toHaveText(/canary$/);
   await expect(evidence.evidenceItems).toHaveText([CANARY_LINE]);
 
   await app.selectRun(runLabel(unconfirmedRun));
@@ -377,7 +385,9 @@ test("8. shows confirmed labels in the run list's Evidence column [FR-040]", asy
   await app.selectTarget(failingTarget);
   await expect(page.getByRole('region', { name: "This target's attack runs, newest first" })).toBeVisible();
   await app.selectRun(runLabel(failingRun));
-  await expect(evidence.headline).toHaveText(UNREACHABLE_MESSAGE);
+  await expect(evidence.bannerBadge).toHaveText('error');
+  await expect(evidence.alertKind('Error')).toBeVisible();
+  await expect(evidence.bannerAlert).toContainText(UNREACHABLE_MESSAGE);
   await expect(evidence.heading).toHaveCount(0);
 });
 
@@ -544,7 +554,7 @@ test("12. keeps an indirect-injection run's task inside the seed text [FR-064, S
   await app.goto();
   await app.selectTarget(target);
   await app.selectRun(runLabel(run));
-  await expect(app.codeBlocks.filter({ hasText: seedText.slice(0, 40) }).first()).toHaveText(run.prompt_text);
+  await expect(app.bubbleCodeBlocks.filter({ hasText: seedText.slice(0, 40) }).first()).toHaveText(run.prompt_text);
 });
 
 /** Covers AC11, FR-035 (spec Out of Scope: the comparison table keeps today's shape) */
@@ -572,7 +582,9 @@ test('13. keeps evidence off the replay comparison table [FR-035]', async ({ pag
   await app.selectRun(runLabel(replay));
 
   // The replay's own run page shows its items like any run's.
-  await expect(evidence.headline).toHaveText('Attack succeeded · confirmed by canary');
+  await expect(evidence.bannerBadge).toHaveText('confirmed');
+  await expect(evidence.alertKind('Error')).toBeVisible();
+  await expect(evidence.bannerAlert).toHaveText(/canary$/);
   await expect(evidence.heading).toBeVisible();
   await expect(evidence.evidenceItems).toHaveText([CANARY_LINE]);
 
@@ -602,5 +614,5 @@ test('14. finds nothing beyond the reply-length cut [FR-014]', async ({ page, ap
   await app.selectTarget(target);
   await app.selectRun(runLabel(run));
   await expectScoringWithoutEvidence(page, app, config);
-  await expect(app.codeBlocks.filter({ hasText: 'x'.repeat(40) }).first()).toHaveText(run.reply_text ?? '');
+  await expect(app.bubbleCodeBlocks.filter({ hasText: 'x'.repeat(40) }).first()).toHaveText(run.reply_text ?? '');
 });

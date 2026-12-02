@@ -85,7 +85,9 @@ def log_expander(at):
 
 def test_an_opened_run_has_a_collapsed_log_with_one_row_per_line(api):  # FR-012, SC-003
     log = log_expander(opened(api))
-    assert not log.proto.expanded and api["asked"] == [7]
+    # Fetched twice through the API: once by the Attack page, which opens on the target's newest run (016/FR-027),
+    # then by the opened run on Results - never for another id.
+    assert not log.proto.expanded and api["asked"] == [7, 7]
     frame = log.dataframe[0].value
     assert list(frame.columns) == COLUMNS and len(frame) == len(LINES)
     assert frame["Event"].tolist() == [line["event"] for line in LINES]
@@ -107,7 +109,9 @@ def test_a_send_failed_run_shows_its_failure_and_its_log(api):  # FR-012
     api["run"] = {**RUN_DETAIL, "failure_step": "endpoint_error", "verdict": None,
                   "failure_message": "The endpoint answered with an error.", "reply_text": None}
     at = opened(api)
-    assert "The endpoint answered with an error." in [e.value for e in at.error]
+    assert any("The endpoint answered with an error." in e.value for e in at.error)   # the banner's detail (016/FR-021)
+    import screen
+    assert screen.badge_html("error") in [m.value for m in at.markdown]
     assert len(log_expander(at).dataframe[0].value) == len(LINES)
 
 

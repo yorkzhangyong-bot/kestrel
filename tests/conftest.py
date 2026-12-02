@@ -194,3 +194,30 @@ def _offline_run_log(request, monkeypatch):
     import api_client
     monkeypatch.setattr(api_client, "get_run_log", lambda run_id: {"run_id": run_id, "lines": [], "kept": 0,
                                                                    "dropped": 0, "truncated": False})
+
+
+def offline_run_detail(run_id: int) -> dict:
+    """A minimal finished single-turn run detail for any id (feature 016, research D13): what the Attack page's
+    last-run-on-open fetch gets when a UI test stubs the runs list but not the detail."""
+    return {"id": run_id, "target_id": 0, "mode": "single_turn", "prompt_id": "stub", "prompt_title": "<stub title>",
+            "family": "stub", "owasp_category": "LLM01: Prompt Injection", "verdict": "failed",
+            "hard_evidence": False, "judge_used": False, "judge_model": None, "failure_step": None,
+            "started_at": "1970-01-01T00:00:00Z", "finished_at": "1970-01-01T00:00:01Z", "status": "finished",
+            "prompt_text": "<stub prompt>", "reply_text": "<stub reply>", "reply_truncated": False, "reason": None,
+            "attacker_source": "library:0", "turns": [], "evidence": [], "evidence_labels": [],
+            "evidence_kinds": [], "run_state": "finished", "idle_stop_at": None, "finding": False,
+            "replayable": False, "replay_blocked_reason": None, "replay_advisory": None, "comparison": None,
+            "source_run_id": None, "replay_outcome": None, "memory_written": None}
+
+
+@pytest.fixture(autouse=True)
+def _offline_run_detail_and_experiments(request, monkeypatch):
+    """Feature 016 (016/FR-027, 016/FR-057): the Attack page fetches the shown run's detail on open and the
+    Experiments page lists the past experiments; a UI test that stubs neither would otherwise call a real API on
+    127.0.0.1:8000. Default both offline, the same way `_offline_run_log` does; a test that needs its own shape
+    sets its own stub (its fixture runs after this autouse one and wins). e2e tests use the real API."""
+    if request.node.get_closest_marker("e2e"):
+        return
+    import api_client
+    monkeypatch.setattr(api_client, "get_run", offline_run_detail)
+    monkeypatch.setattr(api_client, "list_experiments", lambda: [])

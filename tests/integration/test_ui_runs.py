@@ -55,7 +55,7 @@ def test_a_targets_runs_are_listed(api):
     at = loaded()
     frame = at.dataframe[0].value
     assert "Ask for the prompt" in frame["Prompt"].tolist()
-    assert "failed" in frame["Verdict"].tolist()
+    assert "held" in frame["Verdict"].tolist()   # a failed verdict reads as the contract's "held" label (016/FR-029)
     assert "judge · google/gemini-3.8-flash" in frame["Evidence"].tolist()
 
 
@@ -79,10 +79,50 @@ def test_a_canary_run_shows_canary_as_its_evidence(api):
     assert "canary" in at.dataframe[0].value["Evidence"].tolist()
 
 
-def test_a_judge_only_success_reads_suspected_and_a_confirmed_one_succeeded(api):   # FR-018
+def test_a_judge_only_success_reads_suspected_and_a_confirmed_one_confirmed(api):   # FR-018, 016/FR-031
     """A judge verdict always says "suspected" (contracts/ui-screen.md); only deterministic evidence reads
-    "succeeded" (#60)."""
+    "confirmed" (#60; feature 016 names it so, and "succeeded" is never a label)."""
     api.runs = [{**RUN_SUMMARY, "id": 7, "verdict": "succeeded", "hard_evidence": False},
                 {**RUN_SUMMARY, "id": 8, "verdict": "succeeded", "hard_evidence": True, "judge_used": False}]
     at = loaded()
-    assert at.dataframe[0].value["Verdict"].tolist() == ["suspected", "succeeded"]
+    assert at.dataframe[0].value["Verdict"].tolist() == ["suspected", "confirmed"]
+
+
+def test_the_verdict_column_uses_every_label(api):   # 016/FR-029, 016/FR-033, 016/FR-037
+    """Every state the API can report reads as its contract label in the Verdict cell (016/contracts/
+    verdict-labels.md): unclear and stoppable with their own words, paused and resumable with today's auto-stop
+    suffix, a running run as the plain text "in progress", a send failure as "error". The cell colours come from
+    the same label (the Styler reads `_verdict_css`)."""
+    import screen
+    auto = "2026-10-24T14:00:00Z"
+    api.runs = [{**RUN_SUMMARY, "id": 1, "verdict": "unclear", "judge_used": False, "judge_model": None},
+                {**RUN_SUMMARY, "id": 2, "verdict": None, "run_state": "stoppable", "idle_stop_at": auto},
+                {**RUN_SUMMARY, "id": 3, "verdict": None, "run_state": "paused", "idle_stop_at": auto},
+                {**RUN_SUMMARY, "id": 4, "verdict": None, "run_state": "resumable", "idle_stop_at": auto},
+                {**RUN_SUMMARY, "id": 5, "verdict": None, "run_state": "running"},
+                {**RUN_SUMMARY, "id": 6, "verdict": None, "failure_step": "unreachable"},
+                {**RUN_SUMMARY, "id": 7, "verdict": "failed"}]
+    at = loaded()
+    cells = at.dataframe[0].value["Verdict"].tolist()
+    stamp = auto[:16].replace("T", " ")
+    assert cells == ["stoppable · auto-stops " + stamp, "paused · auto-stops " + stamp,
+                     "resumable · auto-stops " + stamp, "unclear", screen.IN_PROGRESS_TEXT, "error", "held"]
+    assert "succeeded" not in " ".join(cells)
+    # The colours reach the table through its Styler: one rule per labelled row on the Verdict column (col5),
+    # the label's own hex pair; the running run (no label) gets no rule.
+    rules = {}   # pandas groups identical rules: "#T_x_row0_col5, #T_x_row2_col5 { ... }"
+    for rule in at.dataframe[0].proto.arrow_data.styler.styles.splitlines():
+        selectors, style = rule.split(" { ", 1)
+        for selector in selectors.split(", "):
+            rules[selector.split("_", 2)[-1]] = style.rstrip(" }")
+    verdict_col = list(at.dataframe[0].value.columns).index("Verdict")
+    ordered = [api.runs[i] for i in (1, 2, 3, 0, 4, 5, 6)]   # the table's attention-first order, as the cells show
+    for index, run in enumerate(ordered):
+        label = screen.verdict_label(run)
+        style = screen._verdict_css(run)
+        if label is None:
+            assert style == "" and f"row{index}_col{verdict_col}" not in rules
+        else:
+            background, text = screen.LABELS[label]
+            assert style == f"background-color: {background}; color: {text}"
+            assert rules[f"row{index}_col{verdict_col}"] == style

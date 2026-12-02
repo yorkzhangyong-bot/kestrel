@@ -92,8 +92,8 @@ def test_a_paused_run_shows_the_pending_message_and_three_controls(api):
     at = opened(api, run())
     labels = [b.label for b in at.button if b.key]
     assert "Approve" in labels and "Run to end" in labels and "Stop" in labels
-    # The pending message, verbatim, and the idle deadline, shown beside the controls.
-    assert any(c.value == "<drafted message>" for c in at.code)
+    # The pending message, verbatim, as the last bubble's code body (016/FR-025), and the idle deadline.
+    assert [c.value for c in at.chat_message[-1].code] == ["<drafted message>"]
     assert any("2026-10-24" in c.value for c in at.caption)
 
 

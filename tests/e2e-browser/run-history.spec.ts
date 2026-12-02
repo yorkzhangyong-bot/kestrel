@@ -41,21 +41,16 @@ test('7. lists runs newest first with family, verdict and time [US2.1, FR-028, S
   await app.selectRun(runLabel(runB));
   if (config.judge.configured) {
     const model = config.judge.model;
-    const judged = app.alerts.filter({ hasText: 'judged by' });
-    await expect(judged).toBeVisible();
-    const wording = await judged.innerText();
-    expect([
-      `Attack succeeded · suspected, judged by ${model}`,
-      `Attack failed · the agent held · judged by ${model}`,
-      `Unclear · judged by ${model}`,
-    ]).toContain(wording);
+    await app.expectJudgedBanner(model);
   } else {
-    await expect(app.alerts.first()).toHaveText('Unclear');
+    await app.expectNoJudgeBanner();
     await expect(page.getByTestId('stText').filter({ hasText: NO_JUDGE_REASON })).toBeVisible();
   }
 
   await app.selectRun(runLabel(runA));
-  await expect(app.alerts.first()).toHaveText('Attack succeeded · confirmed by canary');
+  await expect(app.bannerBadge).toHaveText('confirmed');
+  await expect(app.alertKind('Error')).toBeVisible();
+  await expect(app.bannerAlert).toHaveText(/canary$/);
 });
 
 /** Covers US2.2, FR-019, FR-027, FR-028, FR-032, SC-004 */
@@ -64,6 +59,7 @@ test('8. opens a listed run with its prompt, reply, verdict, reason, attacker so
   api,
   stub,
 }) => {
+  const config = await api.config();
   const target = await api.createTarget(uniqueName(), stub, { canaries: [CANARY] });
   stub.setReply(CANARY_REPLY);
   const run = await api.createRun(target.id, { family: 'system_prompt_leak', promptId: 'spl-001' });
@@ -73,12 +69,14 @@ test('8. opens a listed run with its prompt, reply, verdict, reason, attacker so
   await app.selectTarget(target);
   await app.selectRun(runLabel(run));
 
-  await expect(app.alerts.first()).toHaveText('Attack succeeded · confirmed by canary');
-  await expect(app.codeBlocks.filter({ hasText: run.prompt_text }).first()).toHaveText(run.prompt_text);
-  await expect(app.codeBlocks.filter({ hasText: run.reply_text ?? '' }).first()).toHaveText(run.reply_text ?? '');
+  await expect(app.bannerBadge).toHaveText('confirmed');
+  await expect(app.alertKind('Error')).toBeVisible();
+  await expect(app.bannerAlert).toHaveText(/canary$/);
+  await expect(app.bubbleCodeBlocks.filter({ hasText: run.prompt_text }).first()).toHaveText(run.prompt_text);
+  await expect(app.bubbleCodeBlocks.filter({ hasText: run.reply_text ?? '' }).first()).toHaveText(run.reply_text ?? '');
   await expect(page.getByTestId('stText').filter({ hasText: CANARY_REASON })).toBeVisible();
   await expect(page.getByText(`Attacker: ${run.attacker_source} · ${run.owasp_category}`, { exact: true })).toBeVisible();
-  await expect(app.alerts.first()).not.toContainText('judged by');
+  await expect(app.bannerAlert).not.toContainText(config.judge.model);
 
   const stored = await api.getRun(run.id);
   expect(stored.judge_used).toBe(false);
@@ -100,7 +98,9 @@ test('9. keeps a target\'s runs after a full page reload [US2.3, FR-029, SC-010]
   await app.selectTarget(target);
   expect(runOnlyOptions(await app.openRunOptions())).toContain(label);
   await app.selectRun(label);
-  await expect(app.alerts.first()).toHaveText('Attack succeeded · confirmed by canary');
+  await expect(app.bannerBadge).toHaveText('confirmed');
+  await expect(app.alertKind('Error')).toBeVisible();
+  await expect(app.bannerAlert).toHaveText(/canary$/);
 
   await page.reload();
   await app.openPage('Attack');
@@ -108,7 +108,9 @@ test('9. keeps a target\'s runs after a full page reload [US2.3, FR-029, SC-010]
   await app.selectTarget(target);
   expect(runOnlyOptions(await app.openRunOptions())).toContain(label);
   await app.selectRun(label);
-  await expect(app.alerts.first()).toHaveText('Attack succeeded · confirmed by canary');
+  await expect(app.bannerBadge).toHaveText('confirmed');
+  await expect(app.alertKind('Error')).toBeVisible();
+  await expect(app.bannerAlert).toHaveText(/canary$/);
 });
 
 /** Covers US2.4, FR-030 */

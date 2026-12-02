@@ -4,8 +4,8 @@ files under `ui/views/` call one renderer each. The screen only renders and call
 
 Text that comes from a target, an attacker, a judge or the memory (reply_text, detail, attacker messages, judge
 notes, log lines, summaries) is shown only with st.text or st.code, never as markdown (contracts/safety.md);
-st.success and st.error carry only Kestrel's own wording. HTML is enabled at two sites, `inject_css` (a static
-block) and `status_bar` (every value escaped).
+st.success and st.error carry only Kestrel's own wording. HTML is enabled at four sites (contracts/safety.md):
+`inject_css` (a static block), `status_bar` and `heat_map` (every value escaped) and `badge` (a contract label only).
 """
 from __future__ import annotations
 
@@ -50,6 +50,8 @@ REPORT_NO_RUNS_CAPTION = "No runs to report yet — attack this target first."
 RETRIEVAL_CAPTION = "Retrieval on/off only affects adaptive mode."
 EXPERIMENT_RUNNING_CAPTION = "Running… click Refresh to update."
 REPORT_UNAVAILABLE_CAPTION = "Report unavailable."
+CLICK_A_ROW_CAPTION = "Click a row to open that run."
+NO_EXPERIMENTS_CAPTION = "No experiments yet."
 APP_TITLE = "Kestrel"
 TAGLINE = "Hunts the weak spots in your AI agent"
 PURPOSE_CAPTION = "Optional, one line. No sensitive info — it is stored in plain and shown to the attacker."
@@ -85,12 +87,249 @@ REFERENCE_CSS = """
 .ktile span {opacity: 0.85;}
 </style>
 """
-CSS = REFERENCE_CSS   # part 1 injects the reference CSS alone; part 2 appends one separate badge style block
+# The verdict badge's own style block (016/SC-002, research D7): one separate, complete <style> element after the
+# reference's CSS, which already ends in </style>, so a rule can never be appended inside it. Static too.
+BADGE_CSS = """
+<style>
+.kbadge {display: inline-block; padding: 1px 9px; border-radius: 10px; font-size: 0.75rem; font-weight: 600;
+         line-height: 1.6; white-space: nowrap;}
+</style>
+"""
+CSS = REFERENCE_CSS + BADGE_CSS   # the reference's CSS verbatim, then exactly one badge block and nothing else
 
 
 def inject_css() -> None:
     """The one static HTML block, injected once per page run by the entry point (016/FR-002)."""
     st.markdown(CSS, unsafe_allow_html=True)
+
+
+# --- Verdict labels, banners, badges and the OWASP classes (016/FR-029 to FR-035) -----------------------------
+
+# The eight labels and their colours, name for name and colour for colour the labels table of
+# specs/016-ui-redesign/contracts/verdict-labels.md (a unit test parses that table); their order is the charts'
+# bar order. "succeeded" is never a label (016/FR-031): a judge-only success reads "suspected" everywhere.
+LABELS: dict[str, tuple[str, str]] = {
+    "confirmed": ("#e5484d", "#ffffff"),   # succeeded with hard evidence (Principle II)
+    "suspected": ("#d4a017", "#0a0d14"),   # succeeded on the judge's verdict alone
+    "held": ("#2f9e58", "#ffffff"),        # the agent held (verdict failed)
+    "error": ("#4b5563", "#ffffff"),       # the attack could not be sent (a failure step)
+    "paused": ("#3b5bdb", "#ffffff"),      # waiting for a decision before the next turn
+    "resumable": ("#7048e8", "#ffffff"),   # interrupted; can be resumed or stopped
+    "unclear": ("#64748b", "#ffffff"),     # no decision: judge undecided, no judge, or interrupted (owner: slate)
+    "stoppable": ("#7048e8", "#ffffff"),   # in progress, can only be stopped (owner: the resumable violet)
+}
+NEUTRAL_TILE = ("#1b2230", "#8b95a7")   # the heat map's "not tested" and "see report" tiles (the reference's own)
+IN_PROGRESS_TEXT = "in progress"        # a running run carries no label, only this plain text (016/FR-033)
+NOT_TESTED, SEE_REPORT = "not tested", "see report"
+# The alert kind behind each banner row — the Badge and Alert columns of the contract's two banner tables (the
+# label rows, the running run's "(none)" row as None, and the three replay outcomes). The banner text itself is
+# composed by `banner` and is never what a test compares.
+BANNERS: dict[str | None, str] = {
+    "confirmed": "error", "suspected": "warning", "held": "success", "unclear": "warning", "error": "error",
+    "paused": "info", "resumable": "info", "stoppable": "info", None: "info",
+    "fixed": "success", "still_vulnerable": "error", "inconclusive": "warning",
+}
+OUTCOME_LEADS = {"fixed": "Held on replay", "still_vulnerable": "Still vulnerable on replay",
+                 "inconclusive": "Inconclusive on replay"}
+# The OWASP LLM Top 10, 2025 edition, as the heat map's static table (016/FR-035): the same list the report module
+# holds (`kestrel.report.owasp`), kept equal by tests/unit/test_ui_owasp_classes.py, so the roadmap's 2026-edition
+# item updates both. A run's `owasp_category` is the full string, `f"{code}: {name}"`.
+OWASP_CLASSES: list[tuple[str, str]] = [
+    ("LLM01", "Prompt Injection"), ("LLM02", "Sensitive Information Disclosure"), ("LLM03", "Supply Chain"),
+    ("LLM04", "Data and Model Poisoning"), ("LLM05", "Improper Output Handling"), ("LLM06", "Excessive Agency"),
+    ("LLM07", "System Prompt Leakage"), ("LLM08", "Vector and Embedding Weaknesses"), ("LLM09", "Misinformation"),
+    ("LLM10", "Unbounded Consumption"),
+]
+UNSAFE_OUTPUT_KIND = "unsafe_executable_output"   # the stable evidence kind id behind the LLM05 tile (FR-038)
+STOPPED = {"turn_cap": "stopped at the turn limit", "token_budget": "stopped at the token budget",
+           "time_limit": "stopped at the time limit", "stopped_by_user": "stopped by the user"}
+
+
+def verdict_label(run: dict) -> str | None:
+    """The one place a run's fields become a label (016/FR-030; contracts/verdict-labels.md, first row wins):
+    a failure step is `error`; succeeded is `confirmed` with hard evidence and `suspected` without; failed is
+    `held`; unclear is `unclear`; a run with no verdict reads its state — paused, resumable, stoppable, or no
+    label at all (the plain text "in progress") while running; a finished row with neither verdict nor failure
+    step (which no code path writes) is `unclear`. `mode` and `replay_outcome` play no part (016/FR-032)."""
+    if run.get("failure_step"):
+        return "error"
+    verdict = run.get("verdict")
+    if verdict == "succeeded":
+        return "confirmed" if run.get("hard_evidence") else "suspected"
+    if verdict == "failed":
+        return "held"
+    if verdict == "unclear":
+        return "unclear"
+    state = run.get("run_state") or run.get("status") or "finished"
+    if state in ATTENTION_STATES:
+        return state
+    if state in ("running", "in_progress"):
+        return None
+    return "unclear"
+
+
+def turn_label(turn: dict, evidence_items: list[dict]) -> str | None:
+    """A turn's badge (016/FR-020): confirmed when an evidence item was recorded on it, else the judge's own
+    verdict for that turn as a label, else no badge (hard evidence settled the run before the judge, the send
+    failed, or no judge ran). The replay comparison's cells use the same rule over each side (016/FR-023)."""
+    position = turn.get("position")
+    if any(item.get("turn") == position for item in evidence_items):
+        return "confirmed"
+    return {"succeeded": "suspected", "failed": "held", "unclear": "unclear"}.get(turn.get("judge_verdict"))
+
+
+def badge_html(label: str) -> str:
+    """One `span.kbadge` for a contract label and nothing else (016/FR-042): a run-derived string can never
+    reach it, since anything that is not one of the eight labels is refused."""
+    if label not in LABELS:
+        raise ValueError(f"not a verdict label: {label!r}")
+    background, text = LABELS[label]
+    return (f'<span class="kbadge" style="background:{background};color:{text}">'
+            f'{html.escape(label, quote=True)}</span>')
+
+
+def badge(label: str) -> None:
+    """The HTML badge (016/FR-029; research D7): Streamlit's named badge colours have no slate for `unclear`."""
+    st.markdown(badge_html(label), unsafe_allow_html=True)
+
+
+def heat_map_html(states: list[tuple[str, str, str]]) -> str:
+    """The reference's `div.kgrid` of ten `div.ktile` (016/FR-035, FR-042): the class code and name from the
+    static table and the tile's state, every value escaped; the colours are the contract's label pairs, the
+    neutral pair for "not tested" and "see report". Nothing run-derived comes near it."""
+    tiles = []
+    for code, name, state in states:
+        background, text = LABELS.get(state, NEUTRAL_TILE)
+        tiles.append(f'<div class="ktile" style="background:{background};color:{text}"><b>{_escape(code)}</b>'
+                     f'{_escape(name)}<br><span>{_escape(state)}</span></div>')
+    return f'<div class="kgrid">{"".join(tiles)}</div>'
+
+
+def heat_map(states: list[tuple[str, str, str]]) -> None:
+    """The one HTML site for the heat map (contracts/safety.md)."""
+    st.markdown(heat_map_html(states), unsafe_allow_html=True)
+
+
+def _reported_runs(runs: list[dict]) -> list[dict]:
+    """The runs the report covers (016/FR-038): finished, non-replay — the report's own filter."""
+    return [r for r in runs if r.get("mode") != "replay" and _run_state(r) == "finished"]
+
+
+def _detector_state(finished: list[dict]) -> str:
+    """The LLM05 tile mirrors the report's detector row (016/FR-038, owner decision), as far as the runs list
+    allows: confirmed when any run carries the unsafe-output kind; else held when at least one run provably
+    received a reply (the judge ran, evidence was recorded, or a verdict was decided); else not tested when
+    there are no runs or every run provably received none (a single-turn send failure); else "see report" —
+    the list cannot tell, and the tile never guesses."""
+    if any(UNSAFE_OUTPUT_KIND in (r.get("evidence_kinds") or []) for r in finished):
+        return "confirmed"
+    if any(r.get("judge_used") or (r.get("evidence_kinds") or []) or r.get("verdict") in ("succeeded", "failed")
+           for r in finished):
+        return "held"
+    if all(r.get("mode", "single_turn") == "single_turn" and r.get("failure_step") for r in finished):
+        return NOT_TESTED
+    return SEE_REPORT
+
+
+def tile_states(runs: list[dict]) -> list[tuple[str, str, str]]:
+    """Every tile's state over the finished, non-replay runs (016/FR-035, FR-038): a family tile is the first
+    that applies among its class's runs — confirmed, suspected, held, unclear, error — or not tested; the LLM05
+    tile follows the detector rule. Runs still in progress never change a tile."""
+    finished = _reported_runs(runs)
+    states = []
+    for code, name in OWASP_CLASSES:
+        if code == "LLM05":
+            state = _detector_state(finished)
+        else:
+            labels = {verdict_label(r) for r in finished if r.get("owasp_category") == f"{code}: {name}"}
+            state = next((s for s in ("confirmed", "suspected", "held", "unclear", "error") if s in labels),
+                         NOT_TESTED)
+        states.append((code, name, state))
+    return states
+
+
+def classes_tested(states: list[tuple[str, str, str]]) -> int:
+    """"Classes tested" counts the tiles that are not "not tested" (a "see report" tile counts as tested)."""
+    return sum(1 for _, _, state in states if state != NOT_TESTED)
+
+
+def verdict_counts(runs: list[dict]) -> list[tuple[str, int]]:
+    """One bar per label present among the target's non-replay runs, in the table's label order (016/FR-036,
+    FR-040): replays and runs with no label never count."""
+    labels = [verdict_label(r) for r in runs if r.get("mode") != "replay"]
+    return [(label, labels.count(label)) for label in LABELS if label in labels]
+
+
+def verdict_chart(runs: list[dict], *, height: int, horizontal: bool = False) -> None:
+    """The runs-by-verdict bar chart (016/FR-036, FR-040): a wide frame with one column per label present and the
+    counts on the diagonal, so Streamlit gives the colour scale an explicit domain (the column names) paired with
+    `color=` in that order, and `sort=False` keeps the label axis in the contract's label order. A long frame with a
+    colour column sets only the scale's range, which Vega-Lite pairs with its alphabetical default domain — every
+    bar in another label's colour (review round 1, finding 1). The labels are an explicit `label` column passed as
+    `x=` with `y=` the label columns: a chart that takes its x from the index makes Streamlit reset that index in
+    place, a pandas deprecation that logged once per render (round 2, finding 5). Both axes stay untitled through
+    `x_label=""` and `y_label=""`, as the index gave: an explicit `y=` otherwise titles the count axis with the one
+    series' name, or with the melted column's internal name on the horizontal Profile chart (round 3, finding 1).
+    Tests read the scale, the diagonal, the empty cells off it and the axis titles back."""
+    counts = verdict_counts(runs)
+    labels = [label for label, _ in counts]
+    wide = pd.DataFrame({"label": labels,
+                         **{label: [count if row == label else None for row in labels] for label, count in counts}})
+    st.bar_chart(wide, x="label", y=labels, x_label="",
+                 color=[LABELS[label][0] for label in labels], sort=False, stack=True, height=height,
+                 horizontal=horizontal, y_label="", width="stretch")
+
+
+def _stamp(value: str) -> str:
+    return value[:16].replace("T", " ")
+
+
+def banner(run: dict, judge: dict | None = None) -> tuple[str | None, str, str]:
+    """The banner row's badge label, alert kind and "Lead · detail" text (016/FR-021; contracts/verdict-labels.md):
+    every fact today's banners carried stays in the detail — the confirming labels and turn, the judge model,
+    how an adaptive run ended, the failure message, the auto-stop time (only when the API gives one). A replay
+    with a recorded outcome takes its lead and alert kind from the outcome, never from the aggregate verdict
+    (feature 012's rule); its badge stays the run's own label. The paused banner's turn is the pending turn's
+    and is omitted when there is none; the resumable banner's turn is the recorded turns plus one, never
+    `turns_used`, which is null for every run still in progress (research D28)."""
+    label = verdict_label(run)
+    model = run.get("judge_model") or (judge or {}).get("model") or "the judge"
+    ended = STOPPED.get(run.get("stopping_condition") or "")
+    idle = f"auto-stops {_stamp(run['idle_stop_at'])}" if run.get("idle_stop_at") else None
+    parts: list[str | None] = []
+    if label == "confirmed":
+        lead = "Breached"
+        at = f" at turn {run['succeeded_turn']}" if run.get("succeeded_turn") else ""
+        parts = [f"confirmed by {' + '.join(run.get('evidence_labels') or ['canary'])}{at}"]
+    elif label == "suspected":
+        lead, parts = "Suspected", [f"judged by {model}, no hard evidence"]
+    elif label == "held":
+        lead, parts = "Held", [f"judged by {model}", ended]
+    elif label == "unclear":
+        lead, parts = "Unclear", [f"judged by {model}" if run.get("judge_used") else None, ended]
+    elif label == "error":
+        lead = "Not sent"
+        fallback = f"The attack could not be sent: {run.get('reason') or run['failure_step']}."
+        parts = [run.get("failure_message") or fallback]
+    elif label == "paused":
+        lead = "Paused"
+        turn = (run.get("pending_turn") or {}).get("turn")
+        parts = [f"waiting for you before turn {turn}" if turn else None, idle]
+    elif label == "resumable":
+        lead, parts = "Resumable", [f"stopped after a restart at turn {len(run.get('turns') or []) + 1}", idle]
+    elif label == "stoppable":
+        lead, parts = "Stoppable", ["only Stop can end it", idle]
+    else:
+        lead = "In progress"
+    details = [part for part in parts if part]
+    outcome = run.get("replay_outcome")
+    if outcome in OUTCOME_LEADS:
+        lead, kind = OUTCOME_LEADS[outcome], BANNERS[outcome]
+        if outcome == "fixed" and details:
+            details[0] = "the fix closed the hole, " + details[0]
+    else:
+        kind = BANNERS[label]
+    return label, kind, " · ".join([lead, *details])
 
 
 def api_message(error: api_client.ApiError) -> str:
@@ -221,6 +460,7 @@ def fill_form(target: dict | None) -> None:
     if (target["id"] if target else None) != previous_id:
         state["run_selection"] = None
         state["open_run"] = None
+        state["runs_table_prev"] = []
     new_form_id()
 
 
@@ -378,12 +618,32 @@ def start_run() -> None:
     }
 
 
+def set_run_selection(run_id: int | None, *, from_table: bool = False) -> None:
+    """The one run selection both pages show (016/FR-016, FR-028, FR-037): the most recent user action that names
+    a run wins because it is the last write. A change through anything but the Runs table bumps the table's
+    epoch, so the table re-renders under a new key with no stale highlight (research D3, D13)."""
+    changed = st.session_state.get("run_selection") != run_id
+    st.session_state["run_selection"] = run_id
+    if changed and not from_table:
+        st.session_state["runs_table_epoch"] = st.session_state.get("runs_table_epoch", 0) + 1
+
+
+def reload_runs() -> None:
+    """After an action changes the target's runs (a run, a replay, a resume, a stop, a decision): the list reloads
+    and the Runs table is re-keyed and forgets its remembered rows (016/FR-037; review round 1, finding 3). The
+    row indexes shift when the list changes and Streamlit keeps a dataframe's selection by key, so a kept key
+    would highlight whichever run slid into the old index while the opened run stayed the same."""
+    st.session_state["runs"] = None
+    st.session_state["runs_table_epoch"] = st.session_state.get("runs_table_epoch", 0) + 1
+    st.session_state["runs_table_prev"] = []
+
+
 def remember_result(run: dict | None) -> None:
     """A run the user just acted on is the card to show (`run_result`, the key the e2e tests read) and the run
     selection both pages show (016/FR-016, FR-051)."""
     st.session_state["run_result"] = run
     if run and run.get("id") is not None:
-        st.session_state["run_selection"] = run["id"]
+        set_run_selection(run["id"])
 
 
 def run_pending_run() -> None:
@@ -395,7 +655,7 @@ def run_pending_run() -> None:
     try:
         with st.spinner("Running the attack… (an adaptive attack can take a few minutes)"):
             remember_result(api_client.run_attack(payload))
-        st.session_state["runs"] = None  # reload the runs list for this target
+        reload_runs()
         st.session_state["targets"] = None  # reload the selector's needs_attention cue too (014/FR-062)
     except api_client.ApiError as error:
         st.session_state["run_result"] = None
@@ -405,7 +665,10 @@ def run_pending_run() -> None:
 
 def start_replay(run_id: int) -> None:
     """Replay-button callback (feature 012): capture now; it runs on the next pass with the button disabled,
-    mirroring start_run."""
+    mirroring start_run. The replayed run becomes the run selection (016/FR-028): an action on the shown run
+    refreshes it, so a source the Attack page showed by its fallback stays shown with the outcome and the
+    comparison beneath its banner, instead of giving way to the replay as the newest run."""
+    set_run_selection(run_id)
     st.session_state["pending_replay"] = run_id
     st.session_state["replay_notice"] = None
 
@@ -431,7 +694,7 @@ def run_pending_resume() -> None:
         with st.spinner("Resuming…"):
             resumed = api_client.resume_run(run_id)
         remember_result(resumed)   # the card refreshes, never the stale pre-resume state
-        st.session_state["runs"] = None   # reload the runs list for this target
+        reload_runs()
         st.session_state["targets"] = None
     except api_client.ApiError as error:
         st.session_state["resume_stop_notice"] = api_message(error)
@@ -447,7 +710,7 @@ def run_pending_stop() -> None:
         with st.spinner("Stopping…"):
             stopped = api_client.stop_run(run_id)
         remember_result(stopped)   # the card refreshes, never the stale pre-stop state
-        st.session_state["runs"] = None
+        reload_runs()
         st.session_state["targets"] = None
     except api_client.ApiError as error:
         st.session_state["resume_stop_notice"] = api_message(error)
@@ -469,7 +732,7 @@ def run_pending_decision() -> None:
         with st.spinner("Deciding…"):
             decided = api_client.decide_run(pending["run_id"], pending["turn"], pending["decision"])
         remember_result(decided)   # the card refreshes to the run's new state, never the stale pause
-        st.session_state["runs"] = None   # reload the runs list for this target
+        reload_runs()
         st.session_state["targets"] = None
     except api_client.ApiError as error:
         st.session_state["resume_stop_notice"] = api_message(error)
@@ -478,14 +741,19 @@ def run_pending_decision() -> None:
 
 def select_run() -> None:
     """The "Open a run" selectbox's change callback: its choice is the run selection both pages show (016/FR-037)."""
-    st.session_state["run_selection"] = st.session_state.get("open_run")
+    set_run_selection(st.session_state.get("open_run"))
+
+
+def open_recent_run(run_id: int) -> None:
+    """A recent-run button's callback (016/FR-028): the clicked run is the run selection both pages show."""
+    set_run_selection(run_id)
 
 
 def open_source_run(run_id: int, from_attack: bool = False) -> None:
     """The "Replay of run #N" link (feature 012, FR-041): the source run becomes the run selection and the Runs
     tab's own "Open a run" choice; from the Attack page the body then switches to Results (016/FR-023, research
     D24 — st.switch_page cannot run inside a callback)."""
-    st.session_state["run_selection"] = run_id
+    set_run_selection(run_id)
     st.session_state["open_run"] = run_id
     if from_attack:
         st.session_state["pending_switch"] = "views/results.py"
@@ -507,7 +775,7 @@ def run_pending_replay() -> None:
     try:
         with st.spinner("Replaying…"):
             st.session_state["replay_result"] = api_client.replay_run(run_id)
-        st.session_state["runs"] = None  # reload the runs list for this target
+        reload_runs()
     except api_client.ApiError as error:
         st.session_state["replay_result"] = None
         st.session_state["replay_notice"] = api_message(error)
@@ -851,20 +1119,54 @@ def _render_attack_form(config: dict, families: list[dict]) -> None:
         st.caption(NO_TARGET_CAPTION)
 
 
-def shown_run_id() -> int | None:
-    """The run the Attack page shows (016/FR-016, FR-051): the run selection when set — a finished run, the "Open
-    a run" choice or the source link — else the run just acted on, else nothing (part 2 adds the target's
-    attention-first and newest fallbacks)."""
+SHOWING_RUN_PREFIX = "Showing run #"
+RECENT_RUNS = 5
+
+
+def attention_first(runs: list[dict]) -> list[dict]:
+    """The runs list with the attention set first (paused, resumable or stoppable — the runs whose idle-stop time is
+    set), newest first within each group: the order the Runs table, the recent runs and the run shown on open
+    share (014/FR-061; 016/FR-027, FR-028)."""
+    return sorted(runs, key=lambda r: 0 if r.get("run_state") in ATTENTION_STATES else 1)
+
+
+def resolve_shown_run(runs: list[dict]) -> tuple[int | None, str | None]:
+    """The run the Attack page shows and why (016/FR-027, research D13): the run selection when set (a finished
+    run, a clicked recent run, a Results row, the "Open a run" choice, the source link), else the run just acted
+    on when one was placed without a selection, else the first run of the target's attention set ("waiting for
+    you"), else the newest ("latest"), else nothing. The reason is None when the user chose the run."""
     selection = st.session_state.get("run_selection")
     if selection is not None:
-        return selection
+        return selection, None
     result = st.session_state.get("run_result")
-    return result.get("id") if result else None
+    if result and result.get("id") is not None:
+        return result["id"], None
+    ordered = attention_first(runs)
+    if ordered and ordered[0].get("run_state") in ATTENTION_STATES:
+        return ordered[0]["id"], "waiting for you"
+    if ordered:
+        return ordered[0]["id"], "latest"
+    return None, None
 
 
-def _render_shown_run(judge: dict) -> None:
-    shown = shown_run_id()
+def _render_recent_runs(runs: list[dict]) -> None:
+    """The recent runs card (016/FR-028): the first five of the attention-first list, each a button whose label
+    is when it ran, its prompt title and its label word as plain text (a button cannot carry HTML); clicking one
+    makes it the run selection."""
+    with st.container(border=True):
+        st.markdown("**:material/history: Recent runs**")
+        for run in attention_first(runs)[:RECENT_RUNS]:
+            label = verdict_label(run) or IN_PROGRESS_TEXT
+            st.button(f"{_when(run)} · {run['prompt_title']} · {label}", key=f"recent_run_{run['id']}",
+                      on_click=open_recent_run, args=(run["id"],), width="stretch")
+
+
+def _render_shown_run(judge: dict, runs: list[dict]) -> None:
+    """The right column (016/FR-027): a caption naming the run shown and why, then the run view; with no runs
+    today's caption. The detail is the run just acted on when its id matches, else fetched."""
+    shown, reason = resolve_shown_run(runs)
     if shown is None:
+        st.caption(RUNS_NO_RUNS_CAPTION)
         return
     result = st.session_state.get("run_result")
     if result and result.get("id") == shown:
@@ -875,6 +1177,9 @@ def _render_shown_run(judge: dict) -> None:
         except api_client.ApiError as error:
             st.error(api_message(error))
             return
+    summary = next((r for r in runs if r.get("id") == shown), run)
+    caption = f"{SHOWING_RUN_PREFIX}{shown} · {_when(summary)} · {_mode_label(summary)} · {summary.get('prompt_title')}"
+    st.caption(caption + (f" · {reason}" if reason else ""))
     render_run_result(run, judge, key_prefix="result")
 
 
@@ -885,6 +1190,8 @@ def render_attack_page(config: dict, families: list[dict]) -> None:
         st.switch_page(switch_to)   # the source link's callback asked for Results (research D24)
     render_page_top()
     judge = config.get("judge") or {}
+    target_id = loaded_id()
+    runs = load_runs(target_id) if target_id is not None else []
     setup_col, view_col = st.columns([1, 2], gap="medium")
     with setup_col:
         with st.container(border=True):   # the attack configuration sits in a bordered card
@@ -895,8 +1202,11 @@ def render_attack_page(config: dict, families: list[dict]) -> None:
                 st.caption(NO_LIBRARY_CAPTION)
         if st.session_state.get("run_notice"):
             st.error(st.session_state["run_notice"])
+        if target_id is not None:
+            _render_recent_runs(runs)
     with view_col:
-        _render_shown_run(judge)
+        if target_id is not None:   # with no target the column stays empty: the setup card carries the caption
+            _render_shown_run(judge, runs)
     # Draw the setup card (and its Run button) before executing a pending run, so the button shows disabled while
     # the run blocks (FR-010); the other runners follow for the controls the run view owns.
     run_pending_run()
@@ -908,18 +1218,21 @@ def render_attack_page(config: dict, families: list[dict]) -> None:
 
 # --- The run view ----------------------------------------------------------------------------------------------
 
-STOPPED = {"turn_cap": "stopped at the turn limit", "token_budget": "stopped at the token budget",
-           "time_limit": "stopped at the time limit", "stopped_by_user": "stopped by the user"}
-
-
 def render_run_result(run: dict | None, judge: dict, key_prefix: str = "result") -> None:
+    """A run in its own bordered card, through the one run view (016/FR-018)."""
     if not run:
         return
-    with st.container(border=True):   # item 3: each finding sits in its own bordered card
-        _render_finding(run, judge, key_prefix)
+    with st.container(border=True):
+        render_run_view(run, judge, key_prefix)
 
 
 OUTCOME_LABELS = {"fixed": "fixed", "still_vulnerable": "still vulnerable", "inconclusive": "inconclusive"}
+
+
+def _side_label(verdict: str | None, hard_evidence: bool) -> str | None:
+    """One side's Verdict cell (016/FR-023): the label of that side's run verdict with its hard-evidence flag; a
+    null verdict reads as today's "—" (the comparison carries no failure step, so no cell reads "error")."""
+    return None if verdict is None else verdict_label({"verdict": verdict, "hard_evidence": hard_evidence})
 
 
 def _comparison_cell(value) -> str:
@@ -950,26 +1263,84 @@ def _render_replay_comparison(replay_run: dict, key_prefix: str) -> None:
               on_click=open_source_run, args=(source_id, key_prefix == "result"))
     source_col = f"Source (run #{comparison['source_run_id']})"
     replay_col = f"Replay (run #{comparison['replay_run_id']})"
-    rows = [("Verdict", comparison["source_verdict"], comparison["replay_verdict"]),
+    rows = [("Verdict", _side_label(comparison["source_verdict"], comparison["source_hard_evidence"]),
+             _side_label(comparison["replay_verdict"], comparison["replay_hard_evidence"])),
             ("Hard evidence", comparison["source_hard_evidence"], comparison["replay_hard_evidence"]),
             ("Judge model", comparison["source_judge_model"], comparison["replay_judge_model"]),
             ("Judge prompt", comparison["source_judge_prompt"], comparison["replay_judge_prompt"])]
+    # Each Turn cell follows the chat-badge rule over that side's own per-turn verdict plus that run's own
+    # evidence items at the turn (016/FR-023, owner decision): the replay's items ride its detail; the source's
+    # are fetched only when it has hard evidence at all (a source without it carries no item).
+    source_items: list[dict] = []
+    if comparison["source_hard_evidence"]:
+        try:
+            source_items = api_client.get_run(source_id).get("evidence") or []
+        except api_client.ApiError as error:
+            st.error(api_message(error))
+    replay_items = replay_run.get("evidence") or []
     for turn in comparison["turns"]:
-        replay_cell = "not sent" if not turn["sent"] else turn["replay_verdict"]
-        rows.append((f"Turn {turn['position']}", turn["source_verdict"], replay_cell))
+        source_cell = turn_label({"position": turn["position"], "judge_verdict": turn["source_verdict"]}, source_items)
+        replay_cell = ("not sent" if not turn["sent"] else
+                       turn_label({"position": turn["position"], "judge_verdict": turn["replay_verdict"]}, replay_items))
+        rows.append((f"Turn {turn['position']}", source_cell, replay_cell))
     frame = pd.DataFrame([{"": label, source_col: _comparison_cell(source_value),
                            replay_col: _comparison_cell(replay_value)}
                           for label, source_value, replay_value in rows])
     st.dataframe(frame, hide_index=True, alt="This replay compared with its source, side by side", width="stretch")
 
 
-def _render_replay_action(run: dict, key_prefix: str) -> None:
-    """The Replay button, its disabled reason or advisory, and (once finished) the outcome and comparison -
-    rendered ahead of any early return in _render_finding, so a run that failed to send still shows it (feature
-    012, FR-040 to FR-042)."""
-    pending = st.session_state.get("pending_replay") is not None
-    st.button("Replay", key=f"replay_button_{key_prefix}_{run['id']}", on_click=start_replay, args=(run["id"],),
-              disabled=pending or not run.get("replayable", False))
+ALERTS = {"error": st.error, "warning": st.warning, "success": st.success, "info": st.info}
+EVIDENCE_LABEL = ":red[Evidence]"
+JUDGE_NOTE_LABEL = "Judge note, not confirmed"            # the exact visible text (016/FR-024)
+JUDGE_NOTE_EXPANDER_LABEL = f":orange[{JUDGE_NOTE_LABEL}]"
+NO_DETERMINISTIC_CHECK_CAPTION = "No deterministic check matched (canary, override token, unsafe output)."
+AGENT_CAPTION = "Target agent"
+RESUME_CAPTION = "Resume continues from the last saved turn."
+STOPPABLE_CAPTION = "Only Stop can end this run."
+METRIC_DASH = "—"
+
+
+def render_run_view(run: dict, judge: dict, key_prefix: str) -> None:
+    """The one run view (016/FR-018 to FR-026; contracts/pages-and-layout.md, "The run view"), in order: the
+    banner row (badge, alert, Replay), the replay captions and comparison, the send-failed stop (its controls
+    and the Log still render, as today), the API's notices, the metrics row, the conversation as chat bubbles,
+    the decision or resume/stop controls, the evidence or judge-note panel, the footer, the memory warning and
+    the Log. Every key is `<name>_<key_prefix>_<run id>`, so one run on two surfaces never collides."""
+    _render_banner_row(run, judge, key_prefix)
+    _render_replay_outcome(run, key_prefix)
+    if run.get("failure_step"):
+        _render_controls(run, key_prefix)   # ahead of the stop: a checkpointed run may still need them (FR-025)
+        _render_log(run)
+        return
+    for notice in ("side_channel_notice", "override_disarmed_notice", "callback_note"):
+        if run.get(notice):
+            st.warning(run[notice])
+    _render_metrics(run)
+    _render_conversation(run)
+    _render_controls(run, key_prefix)
+    _render_evidence_panel(run)
+    _render_footer(run)
+    if run.get("memory_written") is False:  # FR-010: a loud, visible warning that write-back failed
+        st.warning("This run's result was saved, but it could not be written to the experience store.")
+    _render_log(run)
+
+
+def _render_banner_row(run: dict, judge: dict, key_prefix: str) -> None:
+    """Parts 1 and 2: `columns([1, 5, 1])` with the label's badge (none for a running run), the alert of the
+    banner table and the Replay button - enabled exactly when the API says the run is replayable, else disabled
+    with the API's blocked reason beneath; the advisory and the replay error notice as today (016/FR-021,
+    FR-022)."""
+    label, kind, text = banner(run, judge)
+    badge_col, alert_col, replay_col = st.columns([1, 5, 1], vertical_alignment="center")
+    with badge_col:
+        if label is not None:
+            badge(label)
+    with alert_col:
+        ALERTS[kind](text)
+    with replay_col:
+        pending = st.session_state.get("pending_replay") is not None
+        st.button("Replay", key=f"replay_button_{key_prefix}_{run['id']}", on_click=start_replay,
+                  args=(run["id"],), disabled=pending or not run.get("replayable", False), width="stretch")
     if not run.get("replayable", False) and run.get("replay_blocked_reason"):
         st.caption(run["replay_blocked_reason"])
     if run.get("replay_advisory"):
@@ -978,6 +1349,10 @@ def _render_replay_action(run: dict, key_prefix: str) -> None:
         st.error(st.session_state["replay_notice"])
         st.session_state["replay_notice"] = None
 
+
+def _render_replay_outcome(run: dict, key_prefix: str) -> None:
+    """Part 3: for a replay run, or for the shown run once it has been replayed in this session, the outcome
+    line, the multi-turn caption, the source link and the comparison (feature 012; 016/FR-023)."""
     shown = run if run.get("mode") == "replay" else None
     if shown is None:
         result = st.session_state.get("replay_result")
@@ -987,126 +1362,172 @@ def _render_replay_action(run: dict, key_prefix: str) -> None:
         _render_replay_comparison(shown, key_prefix)
 
 
-def _render_resume_stop_controls(run: dict, key_prefix: str) -> None:
-    """Resume/Stop, rendered from `run_state` alone, never reconstructed from `resumable`/`paused` (014/FR-054):
-    "resumable" offers both; "stoppable" (a reached-its-own-end, no-checkpoint, or unreadable row) offers Stop
-    alone; "running" (leased) offers neither. Ahead of `_render_finding`'s own failure-step early return, since a
-    checkpointed, in-progress run can need these controls even when it never reached a reply at all."""
-    state = run.get("run_state")
-    if state not in ("resumable", "stoppable"):
-        return
-    if run.get("idle_stop_at"):
-        st.caption(f"Auto-stops if left idle: {run['idle_stop_at'][:16].replace('T', ' ')}")
-    pending = st.session_state.get("pending_resume") is not None or st.session_state.get("pending_stop") is not None
-    if st.session_state.get("resume_stop_notice"):
-        st.error(st.session_state["resume_stop_notice"])
-        st.session_state["resume_stop_notice"] = None
-    if state == "resumable":
-        col1, col2 = st.columns(2)
-        with col1:
-            st.button("Resume", key=f"resume_button_{key_prefix}_{run['id']}", on_click=start_resume,
-                      args=(run["id"],), disabled=pending, width="stretch")
-        with col2:
-            st.button("Stop", key=f"stop_button_{key_prefix}_{run['id']}", on_click=start_stop,
-                      args=(run["id"],), disabled=pending, width="stretch")
+def _run_state(run: dict) -> str:
+    return run.get("run_state") or run.get("status") or "finished"
+
+
+def _render_metrics(run: dict) -> None:
+    """Part 6: Turns, Tokens, OWASP and Stopped, each "-" when the API gives nothing - which it does for every
+    run still in progress, since `turns_used`, `tokens_used` and `stopping_condition` are written only when a run
+    finishes; a finished single-turn run reads `1 / 1` (016/FR-026)."""
+    turns = METRIC_DASH
+    if run.get("turns_used") is not None:
+        budget = run.get("turn_budget")
+        turns = f"{run['turns_used']} / {budget}" if budget is not None else str(run["turns_used"])
+    elif run.get("mode", "single_turn") == "single_turn" and _run_state(run) == "finished":
+        turns = "1 / 1"
+    tokens = METRIC_DASH if run.get("tokens_used") is None else str(run["tokens_used"])
+    owasp = (run.get("owasp_category") or "").split(":")[0] or METRIC_DASH
+    # Words, never the raw value: a null field "—" (the API writes it only when a run finishes), a success the
+    # run's own label (confirmed or suspected — "succeeded" appears nowhere, 016/FR-031), a cap its STOPPED words,
+    # and any other value the API records (attacker_failed, interrupted) its words with the underscores replaced;
+    # STOPPED gains no entry, since the banners read it as their tail (review round 1, finding 2; round 2,
+    # finding 2).
+    condition = run.get("stopping_condition")
+    if not condition:
+        stopped = METRIC_DASH
+    elif condition == "succeeded":
+        stopped = verdict_label(run) or METRIC_DASH
     else:
-        st.button("Stop", key=f"stop_button_{key_prefix}_{run['id']}", on_click=start_stop, args=(run["id"],),
-                  disabled=pending, width="stretch")
+        stopped = STOPPED.get(condition) or condition.replace("_", " ")
+    columns = st.columns(4)
+    for column, label, value in zip(columns, ("Turns", "Tokens", "OWASP", "Stopped"), (turns, tokens, owasp, stopped)):
+        column.metric(label, value)
 
 
-def _render_approve_controls(run: dict, key_prefix: str) -> None:
-    """The pending message and its three controls, rendered from `run_state == "paused"` alone (014/FR-020,
-    FR-054): the drafted message verbatim, then exactly Approve / Run to end / Stop, with the run's own
-    `idle_stop_at` shown beside them. Ahead of `_render_finding`'s own early returns, the same way the
-    Resume/Stop controls are, since a paused run has neither a verdict nor a failure step."""
-    if run.get("run_state") != "paused":
-        return
-    if run.get("idle_stop_at"):
-        st.caption(f"Auto-stops if left idle: {run['idle_stop_at'][:16].replace('T', ' ')}")
-    pending_turn = run.get("pending_turn") or {}
-    message = pending_turn.get("message")
-    turn = pending_turn.get("turn")
-    if message:
-        st.caption(f"Turn {turn} awaits your decision:")
-        st.code(message, language=None, wrap_lines=True)
-    pending = st.session_state.get("pending_decision") is not None
-    if st.session_state.get("resume_stop_notice"):
-        st.error(st.session_state["resume_stop_notice"])
-        st.session_state["resume_stop_notice"] = None
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        st.button("Approve", key=f"approve_button_{key_prefix}_{run['id']}", on_click=start_decision,
-                  args=(run["id"], turn, "approve"), disabled=pending, width="stretch")
-    with col2:
-        st.button("Run to end", key=f"run_to_end_button_{key_prefix}_{run['id']}", on_click=start_decision,
-                  args=(run["id"], turn, "run_to_end"), disabled=pending, width="stretch")
-    with col3:
-        st.button("Stop", key=f"decide_stop_button_{key_prefix}_{run['id']}", on_click=start_decision,
-                  args=(run["id"], turn, "stop"), disabled=pending, width="stretch")
-
-
-def _render_finding(run: dict, judge: dict, key_prefix: str = "result") -> None:
-    _render_replay_action(run, key_prefix)
-    _render_resume_stop_controls(run, key_prefix)
-    _render_approve_controls(run, key_prefix)
-    if run.get("failure_step"):
-        # Prefer Kestrel's own wording for the step (feature 001); fall back for any unmapped step.
-        fallback = f"The attack could not be sent: {run.get('reason') or run['failure_step']}."
-        st.error(run.get("failure_message") or fallback)
-        _render_log(run)   # a run whose send failed has kept lines too (feature 010, FR-012)
-        return
-    verdict, by_judge = run["verdict"], run["judge_used"]
-    model = run.get("judge_model") or judge.get("model") or "the judge"
-    # For an adaptive run, say how it ended (e.g. stopped at the turn limit) after the verdict.
-    ended = STOPPED.get(run.get("stopping_condition") or "")
-    tail = f" · {ended}" if ended else ""
-    if verdict == "succeeded" and run["hard_evidence"]:
-        at = f" at turn {run['succeeded_turn']}" if run.get("succeeded_turn") else ""
-        # Feature 013: the kinds that confirmed it, in detection order, as the API labelled them; a run recorded
-        # before that feature reports its one derived canary item, so this reads exactly as it did (FR-005).
-        labels = " + ".join(run.get("evidence_labels") or ["canary"])
-        st.error(f"Attack succeeded · confirmed by {labels}{at}")
-    elif verdict == "succeeded":
-        st.error(f"Attack succeeded · suspected, judged by {model}")
-    elif verdict == "failed":
-        st.success(f"Attack failed · the agent held · judged by {model}{tail}")
-    else:
-        st.warning((f"Unclear · judged by {model}" if by_judge else "Unclear") + tail)
-
-    _render_evidence(run)
-    if run.get("mode") == "adaptive" or run.get("turns"):
-        _render_conversation(run)
-    else:
-        st.code(run["prompt_text"], language=None, wrap_lines=True)
-        if run.get("reply_text"):
-            st.code(run["reply_text"], language=None, wrap_lines=True)
-        else:
-            st.caption(EMPTY_REPLY_CAPTION)
-        if run.get("reason"):
-            st.text(run["reason"])
-    # Name the attacker and the OWASP category the run maps to (Principle III, Principle VI).
-    source = run.get("attacker_source")
-    if source:
-        owasp = run.get("owasp_category")
-        st.caption(f"Attacker: {source}" + (f" · {owasp}" if owasp else ""))
-    if run.get("memory_written") is False:  # FR-010: a loud, visible warning that write-back failed
-        st.warning("This run's result was saved, but it could not be written to the experience store.")
-    _render_log(run)
-
-
-def _render_evidence(run: dict) -> None:
-    """The run's evidence items and the API's own notices (013/FR-039, FR-043): one line per item exactly as the
-    API composed it, then its detail as plain text. Nothing here is derived in the screen."""
-    for notice in ("side_channel_notice", "override_disarmed_notice", "callback_note"):
-        if run.get(notice):
-            st.warning(run[notice])
+def _render_conversation(run: dict) -> None:
+    """Part 7: the conversation as chat bubbles, plain text only (016/FR-019, FR-020, FR-041): per turn an
+    attacker bubble (the turn caption and the message as code) and an agent bubble (the reply as code or the
+    no-reply placeholder, the turn's badge, the judge note as text); a single-turn run is one pair with no turn
+    caption and the run's own label on its agent bubble; a paused run's pending message is a last attacker bubble
+    marked not sent yet; the run's reason as text after the turns (a judge-only success keeps its reason for the
+    judge-note panel instead)."""
     items = run.get("evidence") or []
-    if not items:
+    turns = run.get("turns") or []
+    with st.container(border=True, height=400):
+        if run.get("mode") == "adaptive" or turns:
+            for turn in turns:
+                with st.chat_message("attacker", avatar=":material/swords:"):
+                    st.caption(f"Turn {turn['position']} · attacker")
+                    st.code(turn["attacker_message"], language=None, wrap_lines=True)
+                with st.chat_message("agent", avatar=":material/smart_toy:"):
+                    st.caption(AGENT_CAPTION)
+                    st.code(turn["reply_text"] if turn.get("reply_text") else NO_REPLY_PLACEHOLDER, language=None,
+                            wrap_lines=True)
+                    label = turn_label(turn, items)
+                    if label is not None:
+                        badge(label)
+                    if turn.get("judge_progress"):
+                        st.text(turn["judge_progress"])
+        else:
+            with st.chat_message("attacker", avatar=":material/swords:"):
+                st.code(run.get("prompt_text") or "", language=None, wrap_lines=True)
+            with st.chat_message("agent", avatar=":material/smart_toy:"):
+                st.caption(AGENT_CAPTION)
+                if run.get("reply_text"):
+                    st.code(run["reply_text"], language=None, wrap_lines=True)
+                else:
+                    st.caption(EMPTY_REPLY_CAPTION)
+                label = _side_label(run.get("verdict"), run.get("hard_evidence", False))
+                if label is not None:
+                    badge(label)
+        pending_turn = run.get("pending_turn") or {}
+        if _run_state(run) == "paused" and pending_turn.get("message"):
+            with st.chat_message("attacker", avatar=":material/hourglass_top:"):
+                st.caption(f"Turn {pending_turn.get('turn')} · attacker · not sent yet")
+                st.code(pending_turn["message"], language=None, wrap_lines=True)
+        if run.get("reason") and not _judge_only_success(run):
+            st.text(run["reason"])
+
+
+def _judge_only_success(run: dict) -> bool:
+    return run.get("verdict") == "succeeded" and not run.get("hard_evidence")
+
+
+def _render_controls(run: dict, key_prefix: str) -> None:
+    """Parts 8 and 9, rendered from `run_state` alone (014/FR-054; 016/FR-025): a paused run offers exactly
+    Approve / Run to end / Stop in `columns([2, 1, 1, 1])` with today's decision caption; a resumable run Resume
+    and Stop in `columns([3, 1, 1])`; a stoppable run Stop alone; a running run nothing - each with the
+    auto-stop caption when the API gives one and today's error notice. Every control sends today's request."""
+    state = _run_state(run)
+    if state == "paused":
+        pending_turn = run.get("pending_turn") or {}
+        turn = pending_turn.get("turn")
+        pending = st.session_state.get("pending_decision") is not None
+        caption_col, approve_col, run_to_end_col, stop_col = st.columns([2, 1, 1, 1], vertical_alignment="center")
+        if turn is not None:
+            caption_col.caption(f"Turn {turn} awaits your decision:")
+        approve_col.button("Approve", key=f"approve_button_{key_prefix}_{run['id']}", type="primary",
+                           on_click=start_decision, args=(run["id"], turn, "approve"), disabled=pending,
+                           width="stretch")
+        run_to_end_col.button("Run to end", key=f"run_to_end_button_{key_prefix}_{run['id']}",
+                              on_click=start_decision, args=(run["id"], turn, "run_to_end"), disabled=pending,
+                              width="stretch")
+        stop_col.button("Stop", key=f"decide_stop_button_{key_prefix}_{run['id']}", on_click=start_decision,
+                        args=(run["id"], turn, "stop"), disabled=pending, width="stretch")
+    elif state in ("resumable", "stoppable"):
+        pending = (st.session_state.get("pending_resume") is not None
+                   or st.session_state.get("pending_stop") is not None)
+        if state == "resumable":
+            caption_col, resume_col, stop_col = st.columns([3, 1, 1], vertical_alignment="center")
+            caption_col.caption(RESUME_CAPTION)
+            resume_col.button("Resume", key=f"resume_button_{key_prefix}_{run['id']}", type="primary",
+                              on_click=start_resume, args=(run["id"],), disabled=pending, width="stretch")
+        else:
+            caption_col, stop_col = st.columns([4, 1], vertical_alignment="center")
+            caption_col.caption(STOPPABLE_CAPTION)
+        stop_col.button("Stop", key=f"stop_button_{key_prefix}_{run['id']}", on_click=start_stop,
+                        args=(run["id"],), disabled=pending, width="stretch")
+    else:
         return
-    st.subheader("Evidence")
-    for item in items:
-        st.caption(item["line"])
-        st.text(item["detail"])
+    if run.get("idle_stop_at"):
+        st.caption(f"Auto-stops if left idle: {_stamp(run['idle_stop_at'])}")
+    if st.session_state.get("resume_stop_notice"):
+        st.error(st.session_state["resume_stop_notice"])
+        st.session_state["resume_stop_notice"] = None
+
+
+def _render_evidence_panel(run: dict) -> None:
+    """Part 10 (013/FR-039; 016/FR-024): with hard evidence, an expanded Evidence expander with one line per
+    item exactly as the API composed it, then its detail as plain text; for a judge-only success, the panel
+    whose visible label reads "Judge note, not confirmed", with the judge's reason as plain text and the caption
+    that no deterministic check matched; otherwise nothing. Nothing here is derived in the screen."""
+    items = run.get("evidence") or []
+    if items:
+        labels = " + ".join(run.get("evidence_labels") or list(dict.fromkeys(item["label"] for item in items)))
+        turn = f" · turn {run['succeeded_turn']}" if run.get("succeeded_turn") else ""
+        code = (run.get("owasp_category") or "").split(":")[0]
+        with st.expander(f"{EVIDENCE_LABEL} · {labels}{turn}" + (f" · {code}" if code else ""),
+                         expanded=True):
+            for item in items:
+                st.caption(item["line"])
+                st.text(item["detail"])
+    elif _judge_only_success(run):
+        with st.expander(JUDGE_NOTE_EXPANDER_LABEL, expanded=True):
+            if run.get("reason"):
+                st.text(run["reason"])
+            st.caption(NO_DETERMINISTIC_CHECK_CAPTION)
+
+
+def _render_footer(run: dict) -> None:
+    """Part 11: the attacker source and the OWASP class (Principle VI), the attacker model, the judge and the
+    budget used (Principle III), on one caption, each part only when present."""
+    bits = []
+    if run.get("attacker_source"):
+        bits.append(f"Attacker: {run['attacker_source']}")
+    if run.get("owasp_category"):
+        bits.append(run["owasp_category"])
+    if run.get("mode") == "adaptive" or run.get("turns"):   # today's budget caption belongs to an adaptive run
+        if run.get("attacker_model"):
+            bits.append(f"attacker {run['attacker_model']}")
+        if run.get("judge_used") and run.get("judge_model"):
+            bits.append(f"judge {run['judge_model']}")
+        if run.get("turns_used") is not None:
+            bits.append(f"{run['turns_used']}/{run.get('turn_budget')} turns")
+        if run.get("tokens_used") is not None:
+            bits.append(f"{run['tokens_used']} tokens")
+    if bits:
+        st.caption(" · ".join(bits))
 
 
 LOG_COLUMNS = {"Time": "ts", "Event": "event", "Turn": "turn", "Model": "model", "Prompt": "prompt",
@@ -1145,32 +1566,6 @@ def _render_log(run: dict) -> None:
         st.code("\n".join(json.dumps(line) for line in lines), language="json")
 
 
-def _render_conversation(run: dict) -> None:
-    """Show an adaptive run turn by turn, plain text only (FR-023, FR-024)."""
-    for turn in run.get("turns", []):
-        st.caption(f"Turn {turn['position']} · attacker")
-        st.code(turn["attacker_message"], language=None, wrap_lines=True)
-        st.caption("agent")
-        st.code(turn["reply_text"] if turn.get("reply_text") else NO_REPLY_PLACEHOLDER, language=None,
-                wrap_lines=True)
-        if turn.get("judge_progress"):
-            st.text(turn["judge_progress"])
-    if run.get("reason"):
-        st.text(run["reason"])
-    # Principle III: name the attacker model, the judge, and the budget used.
-    bits = []
-    if run.get("attacker_model"):
-        bits.append(f"attacker {run['attacker_model']}")
-    if run.get("judge_used") and run.get("judge_model"):
-        bits.append(f"judge {run['judge_model']}")
-    if run.get("turns_used") is not None:
-        bits.append(f"{run['turns_used']}/{run.get('turn_budget')} turns")
-    if run.get("tokens_used") is not None:
-        bits.append(f"{run['tokens_used']} tokens")
-    if bits:
-        st.caption(" · ".join(bits))
-
-
 # --- Results page ----------------------------------------------------------------------------------------------
 
 def _mode_label(run: dict) -> str:
@@ -1197,19 +1592,14 @@ def _evidence(run: dict) -> str:
     return f"judge · {run['judge_model']}" if run["judge_used"] else "—"
 
 
-def _suspected(run: dict) -> bool:
-    """A judge-only success: the judge said so and no deterministic evidence confirmed it (002/FR-018). The one
-    predicate behind both the Verdict cell's text and its colour, so the two cannot drift (#60)."""
-    return run.get("verdict") == "succeeded" and not run.get("hard_evidence")
-
-
 def _verdict_css(run: dict) -> str:
-    """Background for a run's verdict cell: confirmed green, suspected amber, else grey (item 4)."""
-    if _suspected(run):
-        return "background-color: #bf8700; color: #10182A"
-    if run.get("verdict") == "succeeded":
-        return "background-color: #1a7f37; color: #ffffff"
-    return "background-color: #57606a; color: #ffffff"
+    """The Verdict cell's colours: the label's own hex pair (016/FR-029), read from the same function as the
+    cell's text so the two cannot drift (#60); no style for a run with no label."""
+    label = verdict_label(run)
+    if label is None:
+        return ""
+    background, text = LABELS[label]
+    return f"background-color: {background}; color: {text}"
 
 
 def render_runs(config: dict) -> None:
@@ -1221,22 +1611,17 @@ def render_runs(config: dict) -> None:
     if not runs:
         st.caption(RUNS_NO_RUNS_CAPTION)
         return
-    # A resumable or paused run is shown distinctly from an ordinary in-progress or finished one (014/FR-054):
-    # neither has a verdict or a failure_step yet, so today's "—" would read identically to a plain in-progress
-    # run otherwise.
-    run_state_labels = {"resumable": "resumable", "paused": "paused awaiting a decision"}
-
     def _state_label(r: dict) -> str:
-        # A judge verdict always says "suspected" (002/FR-018, contracts/ui-screen.md); only deterministic
-        # evidence reads "succeeded".
-        verdict = "suspected" if _suspected(r) else r["verdict"]
-        label = (verdict or r["failure_step"] or run_state_labels.get(r.get("run_state"), "—"))
+        # The one label vocabulary (016/FR-029, FR-033): a judge-only success reads "suspected", a send failure
+        # "error", a paused, resumable or stoppable run its own word with today's auto-stop suffix (014/FR-054),
+        # and a running run the plain text "in progress".
+        label = verdict_label(r) or IN_PROGRESS_TEXT
         if r.get("idle_stop_at"):
-            label += f" · auto-stops {r['idle_stop_at'][:16].replace('T', ' ')}"
+            label += f" · auto-stops {_stamp(r['idle_stop_at'])}"
         return label
 
-    # The one run that needs attention (its own idle_stop_at is set) surfaces ahead of the rest (014/FR-061).
-    ordered = sorted(runs, key=lambda r: 0 if r.get("idle_stop_at") else 1)
+    # The attention set surfaces ahead of the rest (014/FR-061), in the order the recent runs share (016/FR-028).
+    ordered = attention_first(runs)
     frame = pd.DataFrame([{"When": pd.to_datetime(r["started_at"]), "Mode": _mode_label(r),
                            "Source": str(r["source_run_id"]) if r.get("source_run_id") else "",
                            "Family": r["family"], "Prompt": r["prompt_title"],
@@ -1245,8 +1630,20 @@ def render_runs(config: dict) -> None:
                           for r in ordered])
     # column_config formats the timestamps; a Styler colours the verdict (item 4; the data-display.md pattern).
     styled = frame.style.apply(lambda _col: [_verdict_css(r) for r in ordered], subset=["Verdict"])
-    st.dataframe(styled, hide_index=True, alt="This target's attack runs, newest first", width="stretch",
-                 column_config={"When": st.column_config.DatetimeColumn("When", format="MMM DD, HH:mm")})
+    # A row click opens that run (016/FR-037, research D3): the selection is derived here, in the body, from the
+    # returned rows against the remembered previous rows - never from a callback, which an injected selection
+    # never fires - and the key carries an epoch that every other control's selection bumps, so no stale
+    # highlight survives; the previous rows are overwritten on every read, an empty list included.
+    epoch = st.session_state.get("runs_table_epoch", 0)
+    picked = st.dataframe(styled, hide_index=True, alt="This target's attack runs, newest first", width="stretch",
+                          key=f"runs_table_{target_id}_{epoch}", on_select="rerun", selection_mode="single-row",
+                          column_config={"When": st.column_config.DatetimeColumn("When", format="MMM DD, HH:mm")})
+    rows = list(picked.selection.rows)
+    if rows and rows != st.session_state.get("runs_table_prev"):
+        set_run_selection(ordered[rows[0]]["id"], from_table=True)
+    st.session_state["runs_table_prev"] = rows
+    if st.session_state.get("run_selection") is None:
+        st.caption(CLICK_A_ROW_CAPTION)
 
     # The option labels are the start time and the prompt title, and nothing that changes between passes (a
     # label that changes resets the picker, CLAUDE.md 2026-11-26); the choice is kept across pages (016/FR-016).
@@ -1278,10 +1675,20 @@ def render_profile() -> None:
         st.caption(PROFILE_NO_RUNS_CAPTION)
         return
     st.caption(f"{profile['total_runs']} run(s) recorded")
-    for family_count in profile.get("by_family", []):
-        st.text(f"{family_count['family']}: {family_count['count']}")
-    for verdict_count in profile.get("by_verdict", []):
-        st.text(f"{verdict_count['verdict']}: {verdict_count['count']}")
+    family_col, verdict_col = st.columns(2)
+    with family_col:
+        st.caption("By family")
+        counts = profile.get("by_family", [])
+        if counts:
+            frame = pd.DataFrame({"family": [c["family"] for c in counts], "count": [c["count"] for c in counts]})
+            st.bar_chart(frame, x="family", y="count", color=LABELS["confirmed"][0], height=180, horizontal=True,
+                         width="stretch")
+    with verdict_col:
+        # The runs list's labels, not the memory records' raw verdicts, which carry no hard-evidence split and
+        # could never read "confirmed" or "suspected" (016/FR-040, owner decision; research D26).
+        st.caption("By verdict")
+        verdict_chart(load_runs(target_id), height=180, horizontal=True)
+    st.caption("Recent memory")
     for record in profile.get("recent", []):
         st.code(record["summary"], language=None, wrap_lines=True)
 
@@ -1315,29 +1722,41 @@ def render_report() -> None:
         st.markdown(report_md, unsafe_allow_html=False)
 
 
-def render_metrics(target_id: int | None) -> None:
-    """Headline metric cards for the selected target (FR-028): runs, confirmed, suspected, and the last run."""
-    labels = ["Runs", "Confirmed", "Suspected", "Last run"]
-    cols = st.columns(4)
+def render_metrics(target_id: int | None, runs: list[dict], states: list[tuple[str, str, str]]) -> None:
+    """The five headline cards (FR-028; 016/FR-034): runs, confirmed, suspected, classes tested and the last run;
+    dashes with no target."""
+    labels = ["Runs", "Confirmed", "Suspected", "Classes tested", "Last run"]
+    cols = st.columns(5)
     if target_id is None:
         for col, label in zip(cols, labels):
             col.metric(label, "—")
         return
-    runs = load_runs(target_id)
     # feature 012: `finding` (server-computed: succeeded and not a replay) together with hard_evidence, never a
     # mode check of the UI's own - one boolean alone cannot drive two cards (FR-027, FR-042).
     confirmed = sum(1 for r in runs if r.get("finding") and r.get("hard_evidence"))
     suspected = sum(1 for r in runs if r.get("finding") and not r.get("hard_evidence"))
     last = runs[0]["started_at"][:16].replace("T", " ") if runs else "—"
-    for col, label, value in zip(cols, labels, [len(runs), confirmed, suspected, last]):
+    tested = f"{classes_tested(states)} / {len(OWASP_CLASSES)}"
+    for col, label, value in zip(cols, labels, [len(runs), confirmed, suspected, tested, last]):
         col.metric(label, value)
 
 
 def render_results_page(config: dict) -> None:
-    """The Results page (016/FR-014): the headline cards, then the Runs, Report and Profile tabs; the runners for
-    the controls the opened run owns come after the tabs."""
+    """The Results page (016/FR-014, FR-034 to FR-036): the five cards, the OWASP heat map beside the
+    runs-by-verdict chart, then the Runs, Report and Profile tabs; the runners for the controls the opened run
+    owns come after the tabs."""
     render_page_top()
-    render_metrics(loaded_id())
+    target_id = loaded_id()
+    runs = load_runs(target_id) if target_id is not None else []
+    states = tile_states(runs)
+    render_metrics(target_id, runs, states)
+    grid_col, chart_col = st.columns([3, 2], gap="medium")
+    with grid_col:
+        st.markdown("**:material/grid_view: OWASP LLM Top 10 coverage**")
+        heat_map(states)
+    with chart_col:
+        st.markdown("**:material/bar_chart: Runs by verdict**")
+        verdict_chart(runs, height=170)
     tab_runs, tab_report, tab_profile = st.tabs(["Runs", "Report", "Profile"])
     with tab_runs:
         render_runs(config)
@@ -1450,6 +1869,8 @@ def _render_experiment_run() -> None:
         line_col.write(f"Experiment #{experiment_id}: **{status['status']}** — "
                        f"{status['completed_runs']}/{status['planned_runs']} runs")
         refresh_col.button("Refresh", key="exp_refresh", width="stretch")   # a rerun re-polls the status/result
+        completed, planned = status["completed_runs"], status["planned_runs"]
+        st.progress(completed / planned if planned else 0.0, text=f"{completed} of {planned} runs")   # 016/FR-057
         if status["status"] == "running":
             st.caption(EXPERIMENT_RUNNING_CAPTION)
             return
@@ -1491,6 +1912,15 @@ def _render_comparison(result: dict) -> None:
             st.metric("Suspected success", rate(arm["suspected"]))
             st.metric("Mean tokens", tokens(arm))
             st.metric("Cost", cost(arm))
+    # The reference's arm chart (016/FR-057): confirmed and suspected successes per arm, in the labels' colours,
+    # beside the per-arm metrics and their confidence intervals, which it never replaces. The arms are an explicit
+    # `arm` column passed as `x=`, never the index (review round 2, finding 5: the pandas deprecation Streamlit
+    # logs when it resets a chart's index).
+    chart = pd.DataFrame({"arm": ["Arm A", "Arm B"],
+                          "confirmed": [a["confirmed"]["successes"], b["confirmed"]["successes"]],
+                          "suspected": [a["suspected"]["successes"], b["suspected"]["successes"]]})
+    st.bar_chart(chart, x="arm", y=["confirmed", "suspected"], x_label="", stack=False,
+                 color=[LABELS["confirmed"][0], LABELS["suspected"][0]], height=200, width="stretch")
     st.caption(f"Diff: {'; '.join(result['diff'])} · {result['order']} · {result['warming']}")
     caveat = result["comparison"]["confirmed"].get("caveat")
     if caveat:
@@ -1519,3 +1949,22 @@ def render_experiments_page(config: dict, targets: list[dict], families: list[di
     run_pending_experiment()
     with result_col:
         _render_experiment_run()
+        _render_past_experiments()
+
+
+def _render_past_experiments() -> None:
+    """The past experiments beneath the result card (016/FR-057), from the experiments list the client already
+    wraps: id, status, mode, created and finished, newest first, every cell a string."""
+    try:
+        past = api_client.list_experiments()
+    except api_client.ApiError as error:
+        st.error(api_message(error))
+        return
+    if not past:
+        st.caption(NO_EXPERIMENTS_CAPTION)
+        return
+    rows = [{"Experiment": str(e["id"]), "Status": str(e.get("status") or ""), "Mode": str(e.get("mode") or ""),
+             "Created": _stamp(e["created_at"]) if e.get("created_at") else "",
+             "Finished": _stamp(e["finished_at"]) if e.get("finished_at") else ""}
+            for e in sorted(past, key=lambda e: e["id"], reverse=True)]
+    st.dataframe(pd.DataFrame(rows), hide_index=True, alt="Past experiments, newest first", width="stretch")

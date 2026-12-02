@@ -9,7 +9,7 @@ from pathlib import Path
 
 FEATURE = "016"
 
-CURRENT_PART = 1   # raised to 2 by part 2 (tasks.md T049)
+CURRENT_PART = 2   # both parts shipped: every row's proof is checked (tasks.md T049)
 ROOT = Path(__file__).resolve().parents[2]
 INVENTORY = ROOT / "specs" / "016-ui-redesign" / "contracts" / "control-inventory.md"
 PROOF_RE = re.compile(r"`(tests/[^`:]+\.py)::([A-Za-z_][A-Za-z0-9_]*)`")

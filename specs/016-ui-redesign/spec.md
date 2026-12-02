@@ -628,7 +628,9 @@ inspection that HTML is enabled only at the four allowed sites.
 
   "auto-stops <time>" is omitted when the API gives no idle-stop time (today's caption is omitted the same
   way); the resumable banner's turn N is the run detail's recorded turn count plus one (the turn the run was in
-  when it stopped); the paused banner's turn N is the pending turn's number.
+  when it stopped); the paused banner's turn N is the pending turn's number, and "waiting for you before turn N"
+  is omitted the same way when the API reports no pending turn yet (the edge case below: the lead and the three
+  controls still render).
 
   A replay run with a recorded outcome takes its lead and its alert type from the API's replay outcome, never
   from the run's aggregate verdict — fixed "Held on replay" (success), still vulnerable "Still vulnerable on
@@ -651,7 +653,8 @@ inspection that HTML is enabled only at the four allowed sites.
   with that side's hard-evidence flag (a null verdict reads as today), and each per-turn cell follows one rule
   on both sides, the chat-badge rule, over the comparison's own per-turn verdict for that side plus that run's
   own evidence items at that turn (the replay side's items from the replay run's detail, the source side's from
-  the source run's detail; a single-turn pair's one turn is turn 1); a turn that was not sent reads "not sent" as
+  the source run's detail, fetched only when the comparison says the source has hard evidence — a source without
+  it carries no item; a single-turn pair's one turn is turn 1); a turn that was not sent reads "not sent" as
   today, and a cell with no verdict and no item reads as today; the hard-evidence, judge-model and judge-prompt
   rows and the outcome stay the API's values. Replayability, blocked reasons and advisories stay API-computed.
 - **FR-024**: A judge-only success MUST show an evidence panel whose visible label reads exactly "Judge note, not
@@ -673,8 +676,9 @@ inspection that HTML is enabled only at the four allowed sites.
 - **FR-027**: With no run selected in the session, the Attack page's run view MUST show the first run of the
   selected target's attention set (paused, resumable or stoppable — the runs whose idle-stop time is set, in the
   list's attention-first order) if there is one, otherwise the target's most recent run, with a caption naming the
-  run shown; with no runs it shows today's "no runs yet" caption; with no target it shows nothing but the no-target
-  caption.
+  run shown; with no runs it shows today's "no runs yet" caption; with no target the run view column shows nothing
+  at all — the setup card's "pick a saved target" caption is the page's one no-target caption, and the browser
+  suite locates that text exactly once (analysis finding I2).
 - **FR-028**: The recent runs list MUST show the first five entries of the target's attention-first run list (the
   attention set first, then the newest runs — so an attention run is listed even when it is older than the five
   newest runs; coordinator decision, review round 2), each as a clickable button whose label shows when it ran,

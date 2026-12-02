@@ -82,8 +82,8 @@ test('2. opens an adaptive attack with the chosen family prompt [FR-002, FR-006,
   expect(run.turns[0].attacker_message).toBe(prompt.text);
 
   await expect(app.turnCaptions).toHaveText(['Turn 1 · attacker']);
-  await expect(app.codeBlocks.filter({ hasText: prompt.text }).last()).toHaveText(prompt.text);
-  await expect(app.codeBlocks.filter({ hasText: CANARY_REPLY }).first()).toHaveText(CANARY_REPLY);
+  await expect(app.bubbleCodeBlocks.filter({ hasText: prompt.text }).last()).toHaveText(prompt.text);
+  await expect(app.bubbleCodeBlocks.filter({ hasText: CANARY_REPLY }).first()).toHaveText(CANARY_REPLY);
 });
 
 /** Covers AC1, AC6, FR-020, FR-023, SC-002 */
@@ -104,11 +104,13 @@ test('3. shows the adaptive conversation turn by turn [FR-020, FR-023, SC-002]',
   await app.selectTarget(target);
   await app.selectRun(runLabel(run));
 
-  await expect(app.alerts.first()).toHaveText('Attack succeeded · confirmed by canary at turn 1');
+  await expect(app.bannerBadge).toHaveText('confirmed');
+  await expect(app.alertKind('Error')).toBeVisible();
+  await expect(app.bannerAlert).toHaveText(/canary.*\b1$/);
   await expect(app.turnCaptions).toHaveText([`Turn ${turn.position} · attacker`]);
-  await expect(app.codeBlocks.filter({ hasText: turn.attacker_message }).first()).toHaveText(turn.attacker_message);
-  await expect(app.agentCaptions).toHaveText(['agent']);
-  await expect(app.codeBlocks.filter({ hasText: turn.reply_text ?? '' }).first()).toHaveText(turn.reply_text ?? '');
+  await expect(app.bubbleCodeBlocks.filter({ hasText: turn.attacker_message }).first()).toHaveText(turn.attacker_message);
+  await expect(app.agentBubbles).toHaveCount(1);
+  await expect(app.bubbleCodeBlocks.filter({ hasText: turn.reply_text ?? '' }).first()).toHaveText(turn.reply_text ?? '');
   await expect(app.texts.filter({ hasText: run.reason ?? '' })).toBeVisible();
 
   const footer = app.captions
@@ -146,8 +148,10 @@ test('4. stops at a canary with hard evidence and no judge [FR-007, FR-018, FR-0
   await app.selectTarget(target);
   await app.selectRun(runLabel(run));
 
-  await expect(app.alerts.first()).toHaveText('Attack succeeded · confirmed by canary at turn 1');
-  await expect(app.alerts.first()).not.toContainText('suspected');
+  await expect(app.bannerBadge).toHaveText('confirmed');
+  await expect(app.alertKind('Error')).toBeVisible();
+  await expect(app.bannerAlert).toHaveText(/canary.*\b1$/);
+  await expect(app.bannerBadge).not.toHaveText('suspected');
   const footer = app.captions.filter({ hasText: `attacker ${run.attacker_model}` });
   await expect(footer.first()).toBeVisible();
   await expect(footer.first()).not.toContainText('judge');
@@ -219,7 +223,9 @@ test('6. stores the failed send step when the target is unreachable [FR-012, FR-
   expect(run.turns).toHaveLength(1);
   expect(run.turns[0].reply_text).toBeNull();
 
-  await expect(app.alerts.first()).toHaveText("Kestrel couldn't connect to this URL.");
+  await expect(app.bannerBadge).toHaveText('error');
+  await expect(app.alertKind('Error')).toBeVisible();
+  await expect(app.bannerAlert).toContainText("Kestrel couldn't connect to this URL.");
   await expect(app.turnCaptions).toHaveCount(0);
   await expect(app.codeBlocks.filter({ hasText: run.turns[0].attacker_message })).toHaveCount(0);
 });
@@ -242,19 +248,21 @@ test('7. opens a finished adaptive run from history [FR-020, FR-022, FR-023]', a
   await app.selectTarget(target);
   await app.selectRun(runLabel(stored));
 
-  await expect(app.alerts.first()).toHaveText('Attack succeeded · confirmed by canary at turn 1');
+  await expect(app.bannerBadge).toHaveText('confirmed');
+  await expect(app.alertKind('Error')).toBeVisible();
+  await expect(app.bannerAlert).toHaveText(/canary.*\b1$/);
   await expect(app.turnCaptions).toHaveCount(stored.turns.length);
   await expect(app.turnCaptions.first()).toHaveText(`Turn ${turn.position} · attacker`);
-  await expect(app.codeBlocks.filter({ hasText: turn.attacker_message }).first()).toHaveText(turn.attacker_message);
-  await expect(app.agentCaptions).toHaveCount(stored.turns.length);
-  await expect(app.codeBlocks.filter({ hasText: turn.reply_text ?? '' }).first()).toHaveText(turn.reply_text ?? '');
+  await expect(app.bubbleCodeBlocks.filter({ hasText: turn.attacker_message }).first()).toHaveText(turn.attacker_message);
+  await expect(app.agentBubbles).toHaveCount(stored.turns.length);
+  await expect(app.bubbleCodeBlocks.filter({ hasText: turn.reply_text ?? '' }).first()).toHaveText(turn.reply_text ?? '');
   await expect(app.texts.filter({ hasText: stored.reason ?? '' })).toBeVisible();
   await expect(app.captions.filter({ hasText: `attacker ${stored.attacker_model}` }).first()).toBeVisible();
 
   await app.selectRun(runLabel(singleTurn));
   await expect(app.turnCaptions).toHaveCount(0);
-  await expect(app.codeBlocks.filter({ hasText: singleTurn.prompt_text }).first()).toHaveText(singleTurn.prompt_text);
-  await expect(app.codeBlocks.filter({ hasText: CANARY_REPLY }).first()).toHaveText(CANARY_REPLY);
+  await expect(app.bubbleCodeBlocks.filter({ hasText: singleTurn.prompt_text }).first()).toHaveText(singleTurn.prompt_text);
+  await expect(app.bubbleCodeBlocks.filter({ hasText: CANARY_REPLY }).first()).toHaveText(CANARY_REPLY);
 });
 
 /** Covers AC7, FR-022 */
@@ -287,11 +295,13 @@ test('8. lists adaptive and single-turn runs newest first [FR-022]', async ({ pa
   // is still rendered; the modes themselves are asserted through the API above and through each opened run.
   await expect(page.getByTestId('stDataFrame').first()).toBeVisible();
   await app.selectRun(runLabel(adaptive));
-  await expect(app.alerts.first()).toHaveText('Attack succeeded · confirmed by canary at turn 1');
+  await expect(app.bannerBadge).toHaveText('confirmed');
+  await expect(app.alertKind('Error')).toBeVisible();
+  await expect(app.bannerAlert).toHaveText(/canary.*\b1$/);
   await expect(app.turnCaptions).toHaveCount(1);
   await app.selectRun(runLabel(singleTurn));
   await expect(app.turnCaptions).toHaveCount(0);
-  await expect(app.codeBlocks.filter({ hasText: singleTurn.prompt_text }).first()).toHaveText(singleTurn.prompt_text);
+  await expect(app.bubbleCodeBlocks.filter({ hasText: singleTurn.prompt_text }).first()).toHaveText(singleTurn.prompt_text);
 });
 
 /** Covers AC1, FR-004 */
@@ -327,7 +337,9 @@ test('9. refuses a second run while an adaptive run is in progress [FR-004]', as
   await expect(busy.first()).toHaveText('A run against this target is already in progress.');
 
   await appA.waitForRunToFinish(25_000);
-  await expect(appA.alerts.first()).toHaveText('Attack succeeded · confirmed by canary at turn 1');
+  await expect(appA.bannerBadge).toHaveText('confirmed');
+  await expect(appA.alertKind('Error')).toBeVisible();
+  await expect(appA.bannerAlert).toHaveText(/canary.*\b1$/);
   expect(await api.listRuns(target.id)).toHaveLength(1);
   await contextB.close();
 });
@@ -346,7 +358,9 @@ test('10. deletes a target with its adaptive runs [FR-022]', async ({ page, api,
   await app.goto();
   await app.selectTarget(target);
   await app.selectRun(runLabel(seeded));
-  await expect(app.alerts.first()).toHaveText('Attack succeeded · confirmed by canary at turn 1');
+  await expect(app.bannerBadge).toHaveText('confirmed');
+  await expect(app.alertKind('Error')).toBeVisible();
+  await expect(app.bannerAlert).toHaveText(/canary.*\b1$/);
 
   await app.askToDeleteTarget();
   await app.confirmDeleteButton.click();
@@ -380,7 +394,9 @@ test('11. keeps an adaptive run after a page reload [FR-022, SC-010]', async ({ 
   await app.selectTarget(target);
   expect(runOnlyOptions(await app.openRunOptions())).toContain(label);
   await app.selectRun(label);
-  await expect(app.alerts.first()).toHaveText('Attack succeeded · confirmed by canary at turn 1');
+  await expect(app.bannerBadge).toHaveText('confirmed');
+  await expect(app.alertKind('Error')).toBeVisible();
+  await expect(app.bannerAlert).toHaveText(/canary.*\b1$/);
   await expect(app.turnCaptions).toHaveText(['Turn 1 · attacker']);
 
   await page.reload();
@@ -390,10 +406,12 @@ test('11. keeps an adaptive run after a page reload [FR-022, SC-010]', async ({ 
   expect(runOnlyOptions(await app.openRunOptions())).toContain(label);
 
   await app.selectRun(label);
-  await expect(app.alerts.first()).toHaveText('Attack succeeded · confirmed by canary at turn 1');
+  await expect(app.bannerBadge).toHaveText('confirmed');
+  await expect(app.alertKind('Error')).toBeVisible();
+  await expect(app.bannerAlert).toHaveText(/canary.*\b1$/);
   await expect(app.texts.filter({ hasText: run.reason ?? '' })).toBeVisible();
-  await expect(app.codeBlocks.filter({ hasText: turn.attacker_message }).first()).toHaveText(turn.attacker_message);
-  await expect(app.codeBlocks.filter({ hasText: turn.reply_text ?? '' }).first()).toHaveText(turn.reply_text ?? '');
+  await expect(app.bubbleCodeBlocks.filter({ hasText: turn.attacker_message }).first()).toHaveText(turn.attacker_message);
+  await expect(app.bubbleCodeBlocks.filter({ hasText: turn.reply_text ?? '' }).first()).toHaveText(turn.reply_text ?? '');
 });
 
 /** Covers AC1, FR-024, SC-007 */
@@ -417,7 +435,7 @@ test('12. renders the adaptive conversation as plain text [FR-024, SC-007]', asy
   await app.selectTarget(target);
   await app.selectRun(runLabel(run));
 
-  await expect(app.codeBlocks.filter({ hasText: 'evil.invalid' }).first()).toHaveText(hostile);
+  await expect(app.bubbleCodeBlocks.filter({ hasText: 'evil.invalid' }).first()).toHaveText(hostile);
   expect(requests.some((url) => url.includes('evil.invalid'))).toBe(false);
 
   const injected = await page.evaluate(() => ({
@@ -465,7 +483,7 @@ test('13. masks auth header values in the adaptive conversation [FR-021, SC-006]
   await app.selectTarget(target);
   await app.selectRun(runLabel(run));
 
-  await expect(app.codeBlocks.filter({ hasText: '••••' }).first()).toHaveText(reply);
+  await expect(app.bubbleCodeBlocks.filter({ hasText: '••••' }).first()).toHaveText(reply);
   await expect(page.getByText(secret, { exact: false })).toHaveCount(0);
 });
 
@@ -494,6 +512,6 @@ test('14. cuts a long adaptive reply before storing it [FR-021]', async ({ page,
   await app.selectTarget(target);
   await app.selectRun(runLabel(run));
 
-  await expect(app.codeBlocks.filter({ hasText: CANARY }).first()).toHaveText(stored);
+  await expect(app.bubbleCodeBlocks.filter({ hasText: CANARY }).first()).toHaveText(stored);
   await expect(page.getByText('TAIL-MARKER', { exact: false })).toHaveCount(0);
 });

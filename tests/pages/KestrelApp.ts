@@ -41,6 +41,15 @@ export class KestrelApp {
   readonly confirmDeleteButton: Locator;
   readonly alerts: Locator;
   readonly codeBlocks: Locator;
+  readonly bubbles: Locator;
+  readonly bubbleCodeBlocks: Locator;
+  readonly attackerBubbles: Locator;
+  readonly agentBubbles: Locator;
+  readonly bannerRow: Locator;
+  readonly bannerBadge: Locator;
+  readonly bannerAlert: Locator;
+  /** The "Showing run #N" caption's id before the last `runAttack()` click (null when no run was shown). */
+  private shownRunIdBeforeRun: number | null = null;
 
   constructor(readonly page: Page) {
     this.targetSelect = page.getByRole('combobox', { name: 'Target', exact: true });
@@ -70,8 +79,26 @@ export class KestrelApp {
     this.deleteTargetButton = page.getByRole('button', { name: 'Delete target', exact: true });
     this.confirmDeleteButton = page.getByRole('button', { name: 'Confirm delete', exact: true });
     this.alerts = page.getByTestId('stAlert');
-    // stCode wraps a copy toolbar as well as the code; the plain-text code itself is the <pre><code> node.
+    // stCode wraps a copy toolbar as well as the code; the plain-text code itself is the <pre><code> node. This
+    // locator stays page-wide: the setup card's "Prompt text" expander is a code block too (feature 016).
     this.codeBlocks = page.locator('pre code');
+    // The run view's conversation (feature 016): one st.chat_message bubble per attacker message and per reply,
+    // told apart by their material-icon avatars (rendered as the icon's name inside stChatMessageAvatarCustom).
+    this.bubbles = page.getByTestId('stChatMessage');
+    this.bubbleCodeBlocks = this.bubbles.locator('pre code');
+    this.attackerBubbles = this.bubbles.filter({
+      has: page.getByTestId('stChatMessageAvatarCustom').filter({ hasText: /^swords$/ }),
+    });
+    this.agentBubbles = this.bubbles.filter({
+      has: page.getByTestId('stChatMessageAvatarCustom').filter({ hasText: /^smart_toy$/ }),
+    });
+    // The banner row (feature 016): the badge, the "Lead · detail" alert and Replay in one three-column row. The
+    // innermost horizontal block holding an alert is that row (the Attack page's outer two-column block holds it
+    // too and comes first in document order). A run view has at least two .kbadge elements (the banner's and the
+    // agent bubble's), so every banner check, positive and negative, goes through the row-scoped badge.
+    this.bannerRow = page.getByTestId('stHorizontalBlock').filter({ has: page.getByTestId('stAlert') }).last();
+    this.bannerBadge = this.bannerRow.locator('.kbadge');
+    this.bannerAlert = this.bannerRow.getByTestId('stAlert').first();
   }
 
   get canaryInputs(): Locator {
@@ -83,9 +110,35 @@ export class KestrelApp {
     return this.captions.filter({ hasText: /^Turn \d+ · attacker$/ });
   }
 
-  /** The "agent" caption that heads each stored target reply in an adaptive conversation. */
-  get agentCaptions(): Locator {
-    return this.captions.filter({ hasText: /^agent$/ });
+  /** The banner alert's content of one kind: the frontend renders the kind as `stAlertContent${Kind}`. */
+  alertKind(kind: 'Error' | 'Warning' | 'Success' | 'Info'): Locator {
+    return this.bannerAlert.getByTestId(`stAlertContent${kind}`);
+  }
+
+  /** The id named by the "Showing run #N" caption of the Attack page, or null when no run is shown. */
+  async shownRunId(): Promise<number | null> {
+    const caption = this.captions.filter({ hasText: /^Showing run #\d+/ });
+    if ((await caption.count()) === 0) return null;
+    const match = /^Showing run #(\d+)/.exec(await caption.first().innerText());
+    return match ? Number(match[1]) : null;
+  }
+
+  /**
+   * A judged banner (feature 016): the badge is one of the judge's three labels, the alert kind follows the
+   * label (suspected and unclear warn, held succeeds) and the alert names the judge model.
+   */
+  async expectJudgedBanner(model: string): Promise<void> {
+    await expect(this.bannerBadge).toHaveText(/^(suspected|held|unclear)$/);
+    const label = (await this.bannerBadge.innerText()).trim();
+    const kind = label === 'held' ? 'Success' : 'Warning';
+    await expect(this.alertKind(kind)).toBeVisible();
+    await expect(this.bannerAlert).toContainText(model);
+  }
+
+  /** The banner of a run no judge could score: the `unclear` badge with a warning alert. */
+  async expectNoJudgeBanner(): Promise<void> {
+    await expect(this.bannerBadge).toHaveText('unclear');
+    await expect(this.alertKind('Warning')).toBeVisible();
   }
 
   /** Open one of the four pages through its sidebar link (a no-op when it is already open). */
@@ -177,13 +230,23 @@ export class KestrelApp {
     return labels;
   }
 
+  /** Click Run attack, remembering which run the page showed before the click (feature 016). */
   async runAttack(): Promise<void> {
+    this.shownRunIdBeforeRun = await this.shownRunId();
     await this.runButton.click();
   }
 
-  /** Wait until Streamlit has finished the run: the result alert is up and Run is usable again. */
+  /**
+   * Wait until Streamlit has finished the run: the Attack page shows a run on open (feature 016), so "an alert
+   * is visible" no longer proves anything; the "Showing run #N" caption has to name a different run than before
+   * the click (a target with no runs showed none) and Run has to be usable again. Never wait for Run to become
+   * disabled first: a fast run finishes before Playwright samples it.
+   */
   async waitForRunToFinish(timeout = 120_000): Promise<void> {
-    await expect(this.alerts.first()).toBeVisible({ timeout });
+    const before = this.shownRunIdBeforeRun;
+    await expect
+      .poll(() => this.shownRunId(), { timeout, message: 'the run view never showed the new run' })
+      .not.toBe(before);
     await expect(this.runButton).toBeEnabled({ timeout });
   }
 

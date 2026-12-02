@@ -2,11 +2,13 @@
 stubbed (016/FR-004 to 016/FR-015, 016/FR-017, 016/FR-045, 016/FR-055). Every assertion is on a key, an element
 type, a count or the data the stubs supplied — never a sentence or a heading."""
 import ast
+import json
 import re
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from streamlit.dataframe_util import convert_arrow_bytes_to_pandas_df
 from streamlit.proto.TextInput_pb2 import TextInput as TextInputProto
 from streamlit.testing.v1 import AppTest
 
@@ -111,6 +113,22 @@ def columns_of(node) -> list:
     return [child for child in node.children.values() if child.type == "column"]
 
 
+def walk(node):
+    for child in getattr(node, "children", {}).values():
+        yield child
+        yield from walk(child)
+
+
+def decision_row(at: AppTest, approve_key: str) -> list:
+    """The columns of the row that holds the Approve button: the caption column, then the three buttons."""
+    for node in walk(at.main):
+        if node.type == "flex_container":
+            columns = columns_of(node)
+            if len(columns) == 4 and any(b.key == approve_key for column in columns for b in column.get("button")):
+                return columns   # the decision row itself, never an outer block that merely contains it
+    raise AssertionError("no decision row")
+
+
 # ---- navigation and the sidebar (FR-005, FR-006, FR-007) ----
 
 
@@ -191,9 +209,11 @@ def test_each_page_has_the_reference_column_layout(api):  # FR-004
     assert [row.type for row in rows] == ["flex_container"] and len(columns_of(rows[0])) == 2
     at = on(at, "results")
     rows = top_level(at)
-    assert [row.type for row in rows] == ["flex_container", "tab_container"]
-    assert len(columns_of(rows[0])) == 4   # today's four cards (part 2 raises this to five and adds the heat-map row)
-    assert [tab.label for tab in rows[1].children.values()] == ["Runs", "Report", "Profile"]
+    # Part 2: the five cards, the two-column heat-map/chart row, then the three tabs.
+    assert [row.type for row in rows] == ["flex_container", "flex_container", "tab_container"]
+    assert len(columns_of(rows[0])) == 5
+    assert len(columns_of(rows[1])) == 2
+    assert [tab.label for tab in rows[2].children.values()] == ["Runs", "Report", "Profile"]
     for page in ("experiments", "targets"):
         at = on(at, page)
         rows = top_level(at)
@@ -251,7 +271,7 @@ def test_the_targets_form_carries_every_field(api):  # FR-011, FR-017
 
 def test_the_results_page_carries_the_cards_and_three_tabs(api):  # FR-014
     at = on(loaded(), "results")
-    assert [m.label for m in at.metric] == ["Runs", "Confirmed", "Suspected", "Last run"]
+    assert [m.label for m in at.metric] == ["Runs", "Confirmed", "Suspected", "Classes tested", "Last run"]
     assert [tab.label for tab in at.tabs] == ["Runs", "Report", "Profile"]
     assert [b for b in at.button if b.key == "generate_report"]
     assert at.dataframe[0].value["Prompt"].tolist() == [RUN["prompt_title"]]
@@ -280,9 +300,12 @@ def test_header_values_stay_masked_with_their_placeholders(api):  # FR-045
 
 def test_the_hard_caps_expander_is_read_only(api):  # FR-055
     at = loaded()
-    assert len(at.main.expander) == 0   # Single-turn mode, no prompt chosen: no expander in the setup card
+    # The expanders are read inside the setup card's column: the run view beside it (last run on open, part 2)
+    # renders its own Log and evidence expanders.
+    setup = columns_of(top_level(at)[0])[0]
+    assert len(setup.expander) == 0   # Single-turn mode, no prompt chosen: no expander in the setup card
     at = at.radio(key="attack_mode").set_value("Adaptive").run()
-    expanders = at.main.expander
+    expanders = columns_of(top_level(at)[0])[0].expander
     assert len(expanders) == 1
     lines = [t.value for t in expanders[0].text]
     assert len(lines) == 3
@@ -344,10 +367,13 @@ def test_a_paused_run_shows_its_pending_turn_and_message(api):  # FR-010 (row 57
     at.session_state["run_result"] = paused
     at = at.run()
     assert "<drafted message>" in [c.value for c in at.code]
-    assert any(re.search(r"\b3\b", c.value) for c in at.main.caption)   # the pending turn's number
     assert any("2026-12-01" in c.value for c in at.main.caption)        # the idle deadline
     keys = {b.key for b in at.button if b.key}
     assert {"approve_button_result_9", "run_to_end_button_result_9", "decide_stop_button_result_9"} <= keys
+    # The decision caption names the pending turn inside the decision row itself (the row that holds the three
+    # buttons), not only somewhere on the page: the pending bubble's caption carries the number too.
+    row = decision_row(at, "approve_button_result_9")
+    assert any(re.search(r"\b3\b", c.value) for c in row[0].get("caption"))
 
 
 def test_the_profile_tab_shows_its_states_counts_and_summaries(api):  # FR-014 (row 75)
@@ -363,11 +389,19 @@ def test_the_profile_tab_shows_its_states_counts_and_summaries(api):  # FR-014 (
     captions = [c.value for c in at.main.caption]
     assert screen.PROFILE_NO_RUNS_CAPTION not in captions
     assert any(re.search(rf"\b{PROFILE['total_runs']}\b", c) for c in captions)
-    texts = [t.value for t in at.text]
-    for count in PROFILE["by_family"]:
-        assert f"{count['family']}: {count['count']}" in texts
-    for count in PROFILE["by_verdict"]:
-        assert f"{count['verdict']}: {count['count']}" in texts
+    # Part 2 (016/FR-040): the counts are charts - the by-family chart plots the memory records' family counts,
+    # the by-verdict chart the runs list's labels (one held run here); the summaries stay plain code.
+    frames = [convert_arrow_bytes_to_pandas_df(chart.proto.datasets[0].data.data)
+              for chart in at.get("vega_lite_chart")]
+    by_family = frames[-2]
+    assert list(zip(by_family["family"].tolist(), [int(v) for v in by_family["count"].tolist()])) == \
+        [(count["family"], count["count"]) for count in PROFILE["by_family"]]
+    # The by-verdict chart is a wide frame (one column per label present, the count on the diagonal) whose colour
+    # scale names the labels explicitly (review round 1, finding 1): one held run here.
+    by_verdict = json.loads(at.get("vega_lite_chart")[-1].proto.spec)["encoding"]
+    assert by_verdict["color"] == {"value": screen.LABELS["held"][0]}   # one series: a constant colour
+    assert [column for column in frames[-1].columns if column != "label"] == ["held"]   # x: the label column
+    assert [int(v) for v in frames[-1]["held"].tolist()] == [1]
     assert [r["summary"] for r in PROFILE["recent"]] == [c.value for c in at.code if c.value == "held once"]
 
 
@@ -452,11 +486,14 @@ def test_the_replay_comparison_lists_every_row_with_string_cells(api):  # FR-010
     assert frame[""].tolist() == ["Verdict", "Hard evidence", "Judge model", "Judge prompt", "Turn 1"]
     assert list(frame.columns) == ["", "Source (run #7)", "Replay (run #41)"]
     rows = {row[""]: (row["Source (run #7)"], row["Replay (run #41)"]) for row in frame.to_dict("records")}
-    assert rows["Verdict"] == ("succeeded", "failed")
+    # The Verdict and Turn cells are each side's labels (016/FR-023, FR-029): the source succeeded with hard
+    # evidence, the replay's judge held; the Turn 1 cells follow the per-turn verdicts (the stubbed source detail
+    # carries no evidence item, so its succeeded turn reads suspected).
+    assert rows["Verdict"] == ("confirmed", "held")
     assert rows["Hard evidence"] == ("yes", "no")
     assert rows["Judge model"] == ("\u2014", "google/gemini-3.8-flash")
     assert rows["Judge prompt"] == ("\u2014", "judge@1")
-    assert rows["Turn 1"] == ("succeeded", "failed")
+    assert rows["Turn 1"] == ("suspected", "held")
 
 
 def test_a_resumable_and_a_stoppable_run_show_the_auto_stop_caption(api):  # FR-010 (row 53)
@@ -483,8 +520,10 @@ def test_a_judge_only_success_banner_names_the_judge_model(api):  # FR-010 (row 
     at = loaded()
     at.session_state["run_result"] = {**RUN_DETAIL, "verdict": "succeeded", "hard_evidence": False, "judge_used": True}
     at = at.run()
-    assert any(RUN_DETAIL["judge_model"] in e.value for e in at.error)
-    assert len(at.success) == 0
+    # Part 2: a judge-only success is the `suspected` badge with a warning alert naming the judge (FR-021).
+    assert any(RUN_DETAIL["judge_model"] in w.value for w in at.warning)
+    assert screen.badge_html("suspected") in [m.value for m in at.markdown]
+    assert len(at.success) == 0 and len(at.error) == 0
 
 
 def test_the_footer_names_the_attacker_judge_and_budgets_on_one_caption(api):  # FR-010 (row 65)

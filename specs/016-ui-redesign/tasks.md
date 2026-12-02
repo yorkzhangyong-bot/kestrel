@@ -301,7 +301,7 @@ test finds every part-1 row's test; the persistence tests pass.
 **⚠️ Blocks every part-2 story**: the label and banner tables, the two label functions, the badge and its style
 block, the class table, the offline stubs.
 
-- [ ] T029 [P] Write `tests/unit/test_ui_verdict_labels.py` (`FEATURE = "016"`): parse the labels table of
+- [x] T029 [P] Write `tests/unit/test_ui_verdict_labels.py` (`FEATURE = "016"`): parse the labels table of
       `specs/016-ui-redesign/contracts/verdict-labels.md` and assert `screen.LABELS` equals it (eight labels, the
       hex pairs); parse the banner table's Badge and Alert columns only and assert `screen.BANNERS` maps each
       label to that alert kind (the nine rows, and the three replay outcomes to success/error/warning) — never
@@ -314,15 +314,15 @@ block, the class table, the offline stubs.
       `tests/unit/test_ui_safety.py`'s allowed HTML sites to the four (`inject_css`, `status_bar`, `heat_map`,
       `badge`) (016/FR-002, 016/FR-029, 016/FR-030, 016/FR-031, 016/FR-032, 016/FR-033, 016/FR-042, 016/SC-002,
       016/SC-004).
-- [ ] T030 [P] Write `tests/unit/test_ui_owasp_classes.py` (`FEATURE = "016"`): `screen.OWASP_CLASSES` is ten
+- [x] T030 [P] Write `tests/unit/test_ui_owasp_classes.py` (`FEATURE = "016"`): `screen.OWASP_CLASSES` is ten
       `(code, name)` pairs LLM01…LLM10 in order and `{f"{code}: {name}"}` equals the union of
       `kestrel.report.owasp.TESTED`/`DETECTED` `owasp_class` values and `UNTESTED` names (016/FR-035).
-- [ ] T031 [P] Add the autouse offline stubs to `tests/conftest.py` beside `_offline_run_log` (the same shape:
+- [x] T031 [P] Add the autouse offline stubs to `tests/conftest.py` beside `_offline_run_log` (the same shape:
       skipped for e2e-marked tests, `monkeypatch.setattr(api_client, ...)`): `get_run` returning a minimal
       finished single-turn run detail for any id, and `list_experiments` returning `[]`; a test that needs its own
       shape overrides them as the run-log tests do (research D13, review round 1 finding 9) (016/FR-027,
       016/FR-057).
-- [ ] T032 Implement in `ui/screen.py`: `LABELS`, `NEUTRAL_TILE`, `BADGE_CSS` (one separate
+- [x] T032 Implement in `ui/screen.py`: `LABELS`, `NEUTRAL_TILE`, `BADGE_CSS` (one separate
       `<style>…</style>` block with the `.kbadge` rule) and `CSS = REFERENCE_CSS + BADGE_CSS`, `BANNERS` (label →
       alert kind), `verdict_label(run)`, `turn_label(turn, evidence_items)`, `badge(label)` (asserts `label in
       LABELS`, renders the escaped span with `unsafe_allow_html=True`), `banner(run)` (badge, alert kind, text per
@@ -340,18 +340,19 @@ block, the class table, the offline stubs.
 **Independent Test**: the Runs table, the recent runs list, the comparison cells and the banners show the eight
 labels with the contract's colours for every API combination; "succeeded" appears as a label nowhere.
 
-- [ ] T033 [P] [US3] Tests: in `tests/integration/test_ui_runs.py` rename
+- [x] T033 [P] [US3] Tests: in `tests/integration/test_ui_runs.py` rename
       `test_a_judge_only_success_reads_suspected_and_a_confirmed_one_succeeded` to
       `test_a_judge_only_success_reads_suspected_and_a_confirmed_one_confirmed` (the Verdict cell reads
       "confirmed", never "succeeded") and update inventory row 72; add `test_the_verdict_column_uses_every_label`
       (unclear, stoppable, paused/resumable with today's auto-stop suffix, "in progress" for running) and a unit
-      check that `_verdict_css(run)` returns the `LABELS` hex pair of `verdict_label(run)`; in
+      check that `_verdict_css(run)` returns the `LABELS` hex pair of `verdict_label(run)` and no style at all
+      for a run with no label; in
       `tests/integration/test_ui_replay.py` add `test_the_comparison_cells_are_labels` (the Verdict row reads
       the two sides' labels from each side's verdict and hard-evidence flag, "—" for a null verdict; a Turn row
       reads `turn_label` of each side from the comparison's per-turn verdict plus that side's evidence items at
       that turn, "not sent" for an unsent turn, "—" for a null verdict with no item; a single-turn pair's row is
       Turn 1) (016/FR-023, 016/FR-029, 016/FR-031, 016/FR-033, 016/FR-037).
-- [ ] T034 [US3] Implement: the Runs table's Verdict cell = `verdict_label(run) or "in progress"` plus today's
+- [x] T034 [US3] Implement: the Runs table's Verdict cell = `verdict_label(run) or "in progress"` plus today's
       auto-stop suffix, coloured through the Styler from `LABELS`; the comparison's Verdict and Turn cells from
       `verdict_label`/`turn_label` over each side per `contracts/verdict-labels.md` (the source side's evidence
       from `api_client.get_run(source_run_id)`); the recent runs labels (T039) and the banner (T038) read the
@@ -366,7 +367,7 @@ opens on the right run; recent runs swap it.
 
 ### Tests for User Story 2
 
-- [ ] T036 [P] [US2] Write `tests/integration/test_ui_run_view.py` (`FEATURE = "016"`), one test per shape over
+- [x] T036 [P] [US2] Write `tests/integration/test_ui_run_view.py` (`FEATURE = "016"`), one test per shape over
       the Attack page with `run_result` set (and the same shapes through the Results opened run), asserting
       element types, keys, counts and contract values only — never a sentence:
       `test_a_confirmed_run_shows_badge_banner_bubbles_and_evidence` (an evidence item at turn 2: the banner
@@ -400,7 +401,7 @@ opens on the right run; recent runs swap it.
       equal the stub's fields; the footer caption contains the stub's model names and counts; the memory warning
       element present when `memory_written` is false; the Log expander) (016/FR-018, 016/FR-019, 016/FR-020,
       016/FR-021, 016/FR-022, 016/FR-023, 016/FR-024, 016/FR-025, 016/FR-026, 016/SC-003).
-- [ ] T037 [P] [US2] Write `tests/integration/test_ui_last_run_on_open.py` (`FEATURE = "016"`):
+- [x] T037 [P] [US2] Write `tests/integration/test_ui_last_run_on_open.py` (`FEATURE = "016"`):
       `test_the_attack_page_opens_on_the_attention_run_then_the_newest` (a list with a stoppable run not first →
       it is shown; a resumable one → shown; without any → `runs[0]`; `get_run` called with that id; the caption
       contains the shown run's id), `test_recent_runs_are_clickable_and_attention_first` (five
@@ -415,7 +416,7 @@ opens on the right run; recent runs swap it.
 
 ### Implementation for User Story 2
 
-- [ ] T038 [US2] Implement `screen.render_run_view(run, judge, key_prefix)` per the parts table of
+- [x] T038 [US2] Implement `screen.render_run_view(run, judge, key_prefix)` per the parts table of
       `contracts/pages-and-layout.md` (the banner row `columns([1, 5, 1])` with `badge`, the alert from
       `banner(run)` and the Replay button; the replay captions, notice and comparison; the send-failed stop; the
       three notices; the metrics row; the conversation container with `st.chat_message` bubbles, `st.code`
@@ -425,12 +426,16 @@ opens on the right run; recent runs swap it.
       `_render_finding`/`_render_conversation`/`_render_evidence` with the same keys and the same API calls
       (016/FR-018, 016/FR-019, 016/FR-020, 016/FR-021, 016/FR-022, 016/FR-023, 016/FR-024, 016/FR-025,
       016/FR-026). T036 passes.
-- [ ] T039 [US2] Implement in `ui/screen.py` and `ui/views/attack.py`: `recent_run_<id>` buttons (the first
+- [x] T039 [US2] Implement in `ui/screen.py` and `ui/views/attack.py`: `recent_run_<id>` buttons (the first
       five of the attention-first list, `width="stretch"`, plain-text labels) setting `run_selection`;
-      `resolve_shown_run(runs)` (selection → first run with `run_state in {paused, resumable, stoppable}` →
-      newest → None); the "Showing run #<id> …" caption with its reason suffix; the detail from `run_result` when
-      its id matches, else `api_client.get_run`; the `runs_table_epoch` bump when the selection changes through
-      anything but the table (016/FR-016, 016/FR-027, 016/FR-028, research D13). T037 passes.
+      `resolve_shown_run(runs)` (selection → part 1's `run_result` id when one was placed without a selection →
+      first run with `run_state in {paused, resumable, stoppable}` → newest → None; the `run_result` step stays,
+      since the tests that inject a run detail directly rely on it — analysis finding I1); the "Showing run
+      #<id> …" caption with its reason suffix; the detail from `run_result` when its id matches, else
+      `api_client.get_run`; with no target the run view column renders nothing (the setup card's caption is the
+      page's one no-target caption: `attack-run.spec.ts` locates it exactly once); the `runs_table_epoch` bump
+      when the selection changes through anything but the table (016/FR-016, 016/FR-027, 016/FR-028, research
+      D13). T037 passes.
 
 ## Phase 9: User Story 4 — The Results page tells the story of a target (P2, Part 2)
 
@@ -439,7 +444,7 @@ opens on the right run; recent runs swap it.
 **Independent Test**: a mixed run list produces the contract's cards, tiles, chart data and table; a row click
 opens the run beneath; Report and Profile render.
 
-- [ ] T040 [P] [US4] Write `tests/integration/test_ui_results_page.py` (`FEATURE = "016"`), asserting data and
+- [x] T040 [P] [US4] Write `tests/integration/test_ui_results_page.py` (`FEATURE = "016"`), asserting data and
       contract values only: `test_the_cards_heat_map_and_chart_follow_the_run_list` (five metrics; the heat-map
       markdown contains ten tiles with the static codes and names and the states of `tile_states`:
       confirmed/suspected/held/unclear/error/not tested for family classes; for LLM05 each of confirmed via
@@ -454,7 +459,7 @@ opens the run beneath; Report and Profile render.
       counts; the by-verdict chart dataset equals the label counts over the non-replay runs; summaries in
       `st.code`; today's empty states) (016/FR-034, 016/FR-035, 016/FR-036, 016/FR-037, 016/FR-038, 016/FR-039,
       016/FR-040, 016/SC-009).
-- [ ] T041 [US4] Implement in `ui/screen.py` and `ui/views/results.py`: `tile_states(runs)` (family rule and
+- [x] T041 [US4] Implement in `ui/screen.py` and `ui/views/results.py`: `tile_states(runs)` (family rule and
       the LLM05 detector rule of `contracts/verdict-labels.md`, over `mode != "replay" and run_state ==
       "finished"`), `heat_map(states)` (the escaped `div.kgrid`), `classes_tested`, the five cards, the
       by-verdict chart (a long-format frame with a colour column, non-replay runs), the Runs table with
@@ -466,20 +471,20 @@ opens the run beneath; Report and Profile render.
 
 ## Phase 10: Experiments extras (Part 2, FR-057)
 
-- [ ] T042 [P] Write `tests/integration/test_ui_experiments_extras.py` (`FEATURE = "016"`):
+- [x] T042 [P] Write `tests/integration/test_ui_experiments_extras.py` (`FEATURE = "016"`):
       `test_a_running_experiment_shows_its_progress_bar` (`at.progress` value = completed/planned with the
       stub's counts in its text; every existing experiment control still present),
       `test_the_arm_chart_and_past_experiments_follow_the_api` (the chart dataset = confirmed/suspected successes
       per arm with the confirmed and suspected colours; the past-experiments dataframe rows = `list_experiments`
       newest first; a caption when there are none) (016/FR-057, 016/FR-013).
-- [ ] T043 Implement in `screen.render_experiments_page`: `st.progress(completed / planned, text=...)` after
+- [x] T043 Implement in `screen.render_experiments_page`: `st.progress(completed / planned, text=...)` after
       the status line, the arm `st.bar_chart(..., stack=False, color=[confirmed, suspected])` after the metrics,
       the past-experiments table from `api_client.list_experiments()` beneath the result card (016/FR-057). T042
       passes.
 
 ## Phase 11: User Story 5, part-2 half — run content never becomes markup; the assertion sweep (P1, Part 2)
 
-- [ ] T044 [P] [US5] The assertion sweep: re-point every pre-existing AppTest assertion part 2's contract changes
+- [x] T044 [P] [US5] The assertion sweep: re-point every pre-existing AppTest assertion part 2's contract changes
       to the contract value and the API-supplied data, never loosening it — `tests/integration/test_ui_attack.py`
       (`test_a_canary_success_is_labelled_confirmed_not_suspected`: the banner row's badge equals the `confirmed`
       badge, the `st.error` value contains the stub's evidence label, and no `suspected` badge is rendered;
@@ -498,22 +503,36 @@ opens the run beneath; Report and Profile render.
       `failure_message`), `tests/integration/test_ui_replay.py::
       test_a_replay_run_whose_own_send_failed_still_shows_outcome_comparison_and_source_link` (its `assert
       at.error` becomes: one `st.warning` — the inconclusive outcome's alert — whose value contains the stub's
-      failure message, and the badge equals `error`), `tests/integration/test_ui_adaptive.py` and
-      `test_ui_runs_adaptive.py` (the code blocks are found inside `chat_message` blocks),
+      failure message, and the badge equals `error`); `tests/integration/test_ui_adaptive.py` and
+      `test_ui_runs_adaptive.py` keep their page-wide code-block checks unchanged (the bubbles' code blocks are
+      still found page-wide, so nothing was re-pointed there),
       `tests/unit/test_ui_approve_node.py::test_a_paused_run_shows_the_pending_message_and_three_controls` (the
       pending message is the last bubble's code body), `tests/integration/test_ui_experience.py::
       test_the_profile_shows_counts_and_recent_summaries` (the family count is read from the by-family chart
-      dataset, the summary from `st.code`); and extend `tests/integration/test_ui_plain_text.py`: markup through
+      dataset, the summary from `st.code`); the part-1 016 assertions part 2's own contract changes, re-pointed
+      the same way (analysis finding C1): `tests/integration/test_ui_pages.py` —
+      `test_the_results_page_carries_the_cards_and_three_tabs` (five metric labels, Classes tested fourth),
+      `test_each_page_has_the_reference_column_layout` (Results: a five-column row, the two-column heat-map/chart
+      row, then the tabs), `test_the_hard_caps_expander_is_read_only` (the expander count is read inside the
+      setup card's column, since last-run-on-open renders the run view's own expanders beside it),
+      `test_the_profile_tab_shows_its_states_counts_and_summaries` (the family counts from the by-family chart
+      dataset, the by-verdict counts from the runs list's labels in the by-verdict chart dataset),
+      `test_the_replay_comparison_lists_every_row_with_string_cells` (the Verdict and Turn cells read
+      `confirmed`/`held`, the labels of each side), `test_a_judge_only_success_banner_names_the_judge_model`
+      (the alert is `st.warning` and the badge `suspected`); and the `tests/integration/test_ui_replay.py`
+      fixture's `get_run` stub, widened to serve any id (the comparison now fetches a hard-evidence source's
+      detail, D25; the stub raised `StopIteration` for a source absent from `stub.runs`, which no assertion edit
+      covers — analysis finding C2; no assertion changes); and extend `tests/integration/test_ui_plain_text.py`: markup through
       the bubbles (attacker message, reply, judge note), the pending message, the evidence detail, the Results
       opened run and the Profile summaries → only `text`/`code`; every badge markdown value is one of the eight
       labels; the heat-map and status-bar markdown values contain only escaped forms of the markup fed in
       (016/FR-021, 016/FR-041, 016/FR-042, 016/FR-047, 016/SC-005).
-- [ ] T045 [US5] Make T044 and T032's four-site rule pass: correct any surface in `ui/screen.py` that leaks
+- [x] T045 [US5] Make T044 and T032's four-site rule pass: correct any surface in `ui/screen.py` that leaks
       (016/FR-041, 016/FR-042).
 
 ## Phase 12: Part-2 end-to-end and browser suite
 
-- [ ] T046 [P] Write `tests/e2e/test_us016_pages.py` (`FEATURE = "016"`, `pytestmark = pytest.mark.e2e`) with the
+- [x] T046 [P] Write `tests/e2e/test_us016_pages.py` (`FEATURE = "016"`, `pytestmark = pytest.mark.e2e`) with the
       existing `ui`/`fill_form`/`hs_target` fixtures: on Targets fill, test the connection and save with the
       canary; on Attack run a single-turn attack and assert the run view (exactly one alert in the banner row
       whose kind matches the badge's label per the contract table; the badge markdown is one of the eight labels
@@ -522,7 +541,7 @@ opens the run beneath; Report and Profile render.
       Results the five metrics, ten tiles in the heat-map markdown, the Runs table listing the run, and selecting
       its row renders the run view beneath; `assert_no_secret_in_logs()` (016/FR-049). The live target's
       guardrail failure is checked against an untouched pre-existing e2e before it is read as this feature's.
-- [ ] T047 Browser suite, part 2 — locators, the helpers the layout forces, and every assertion the banner and
+- [x] T047 Browser suite, part 2 — locators, the helpers the layout forces, and every assertion the banner and
       bubble contracts move, no `expect` removed or weakened (016/FR-050, 016/SC-008).
       **Locators and helpers** in `tests/pages/KestrelApp.ts`: `codeBlocks` stays page-wide (`pre code`; the
       setup card's "Prompt text" expander is a code block, and `selectPrompt` and `prompt-choice.spec.ts:24`,
@@ -530,8 +549,9 @@ opens the run beneath; Report and Profile render.
       code')`; a new `bubbles = page.getByTestId('stChatMessage')`, `attackerBubbles` (bubbles whose
       `stChatMessageAvatarCustom` icon text is `swords`) and `agentBubbles` (icon text `smart_toy`);
       `turnCaptions` unchanged (the adaptive attacker caption keeps today's wording; a single-turn run has no turn
-      caption); `agentCaptions` removed in favour of `agentBubbles`; a new `bannerRow` = the first
-      `stHorizontalBlock` that contains an `stAlert`, `bannerBadge = bannerRow.locator('.kbadge')` (one element —
+      caption); `agentCaptions` removed in favour of `agentBubbles`; a new `bannerRow` = the **last**
+      `stHorizontalBlock` that contains an `stAlert` (the Attack page's outer two-column block contains it too
+      and comes first in document order), `bannerBadge = bannerRow.locator('.kbadge')` (one element —
       a run view has at least two `.kbadge` elements, the banner's and the agent bubble's, so a page-wide
       `.kbadge` locator hits Playwright's strict mode; every banner check, positive and negative, uses
       `bannerBadge`) and `bannerAlert = bannerRow.getByTestId('stAlert').first()`, with `alertKind(kind)` =
@@ -541,7 +561,10 @@ opens the run beneath; Report and Profile render.
       counts as "no id" — and waits for the caption to name a different id and for the Run button to be enabled
       — never for Run to become disabled first (a fast run finishes before Playwright samples it);
       `tests/e2e-browser/pages/EvidencePanel.ts` `headline` becomes the banner row (`bannerBadge` +
-      `bannerAlert`); `ReplayPanel.replayButton` resolves to the banner row's third column.
+      `bannerAlert`, with `alertKind`) and its `heading` the evidence expander (a `details` whose summary starts
+      with "Evidence" — the subheader is gone, FR-010; every `heading` check keeps its assertion);
+      `ReplayPanel.replayButton` resolves to the banner row's third column; `KestrelApp.expectJudgedBanner(model)`
+      and `expectNoJudgeBanner()` are the one home of the judged-run replacement the six judged blocks share.
       **Replacement principle** for every line below: a banner check becomes the exact badge label
       (`bannerBadge` `toHaveText('<label>')`) plus the alert kind (`alertKind('Error' | 'Warning' | 'Success' |
       'Info')` visible) plus the API-supplied data contained in the alert — one anchored regex per banner over
@@ -603,19 +626,19 @@ opens the run beneath; Report and Profile render.
 
 ## Phase 13: Part-2 Polish
 
-- [ ] T048 [P] `docs/roadmap.md`: move "Streamlit UI polish for the capstone" from "Next features" to "Done"
+- [x] T048 [P] `docs/roadmap.md`: move "Streamlit UI polish for the capstone" from "Next features" to "Done"
       with a one-paragraph summary (four pages, the run view, the labels, the Results extras; shipped in the two
       pull requests) (016/FR-053). Feature 014 is already under Done — no change.
-- [ ] T049 [P] Raise `CURRENT_PART` to `2` in `tests/unit/test_control_inventory.py` so every inventory row's
+- [x] T049 [P] Raise `CURRENT_PART` to `2` in `tests/unit/test_control_inventory.py` so every inventory row's
       proof is checked; `CLAUDE.md` learned note for part 2 (the label and banner tables and their contract test,
       the HTML badge and the four-site rule, the LLM05 tile rule and its report mirror, the chart colour column,
       the run selection and the epoch-keyed table, the stable "Open a run" labels, the browser helpers and the
       `stAlertContent<Kind>` / `stChatMessageAvatarCustom` locators), reviewed before the pull request opens
       (016/SC-001).
-- [ ] T050 Rewrite `specs/016-ui-redesign/traceability.md` for the whole feature: every FR and SC with its
+- [x] T050 Rewrite `specs/016-ui-redesign/traceability.md` for the whole feature: every FR and SC with its
       tests, each id literal; the justified ids one per line (FR-003, FR-047, FR-048, FR-050, FR-051, FR-052,
       FR-053, FR-054, SC-007, SC-008).
-- [ ] T051 Gate for part 2: `uvx ruff check src ui tests`; `uv run pytest tests/unit tests/integration
+- [x] T051 Gate for part 2: `uvx ruff check src ui tests`; `uv run pytest tests/unit tests/integration
       --cov=src --cov-fail-under=85`; `uv run python scripts/check_traceability.py` with `Spec-PR: #<n>`; open
       the pull request; the coordinator dispatches the generate workflow with `spec_path: specs/016-ui-redesign`,
       reviews its pull request, then heal (016/FR-051, 016/SC-007, 016/SC-008).

@@ -90,15 +90,19 @@ Left column:
 Right column: a caption naming the run shown — `Showing run #<id> · <when> · <mode> · <prompt title>`, followed
 by ` · waiting for you` when the run was chosen because it is in the attention set, or ` · latest` when it was
 chosen because it is the newest, and by nothing when the user selected it — then the run view with
-`key_prefix="result"`; with no target the no-target caption; with no runs today's "No runs yet for this target."
-caption. The browser helper `waitForRunToFinish` reads this caption's run id before and after a run; a target with
+`key_prefix="result"`; with no target the column renders nothing (the setup card's caption is the page's one
+no-target caption — `attack-run.spec.ts` locates that text exactly once); with no runs today's "No runs yet for
+this target." caption. The caption's `<mode>` is the Runs table's mode label (`adaptive` / `single-turn` /
+`replay`). The browser helper `waitForRunToFinish` reads this caption's run id before and after a run; a target with
 no runs shows no such caption, and a missing caption counts as "no id". The pending runners `run_pending_run`,
 `run_pending_replay`, `run_pending_resume`, `run_pending_stop`, `run_pending_decision` are called after both
 columns have rendered (research D16); the page body pops `pending_switch` and switches when the source link set
 it.
 
 Run selection (`session_state["run_selection"]`, research D13): a finished run → its id; a recent-run click → its
-id; a newly selected Results row, the "Open a run" choice or the "Replay of run #N" link → its id. With `None`:
+id; a newly selected Results row, the "Open a run" choice or the "Replay of run #N" link → its id; the Replay button
+→ the replayed source's id, so a source shown by the fallback stays shown with its outcome and comparison. With
+`None`:
 the first run of the attention set (`run_state` paused, resumable or stoppable — the runs with `idle_stop_at`),
 else the newest, else nothing. The run detail comes from `api_client.get_run(id)`; a run that just finished is
 shown from `run_result` (the key the e2e tests read) without a second fetch.
@@ -114,11 +118,11 @@ In order (every key is `<name>_<key_prefix>_<run id>`):
 | 3 | Replay comparison | for a replay run, or when `replay_result.source_run_id == run.id`: outcome line (`st.write("Outcome: <label>")`), `multi_turn_caption` (`st.write`), button "Replay of run #N" `open_source_…` (sets `run_selection`, `open_run` and, on Attack, `pending_switch`), the comparison `st.dataframe` with today's rows, the Verdict and Turn cells as labels (`verdict-labels.md`), and the alt text |
 | 4 | Send failed | if `failure_step`: after parts 1–3, the Log expander, then stop (no bubbles, no evidence) |
 | 5 | Notices | `side_channel_notice`, `override_disarmed_notice`, `callback_note` as `st.warning` when set |
-| 6 | Metrics, 4 columns | Turns `<turns_used> / <turn_budget>` (or `1 / 1` for a finished single-turn run), Tokens `<tokens_used>`, OWASP `<class code>`, Stopped `<stopping_condition>` — each value "—" when its field is null, which is every paused, resumable, stoppable or running run (`turns_used`, `tokens_used` and `stopping_condition` are written only when a run finishes) |
+| 6 | Metrics, 4 columns | Turns `<turns_used> / <turn_budget>` (or `1 / 1` for a finished single-turn run), Tokens `<tokens_used>`, OWASP `<class code>`, Stopped — words, never the raw `stopping_condition`: a cap shows its `STOPPED` words (`turn_cap`, `token_budget`, `time_limit`, `stopped_by_user`), a success (`succeeded`, which the API records for a judge-only success too) shows the run's own verdict label (`confirmed` or `suspected`, so "succeeded" appears nowhere, FR-031), and any other value the API records (`attacker_failed`, `interrupted`) shows the value with its underscores replaced by spaces (`STOPPED` gains no entry: the banners read it as their tail, which stays as today) — each value "—" only when its field is null, which is every paused, resumable, stoppable or running run (`turns_used`, `tokens_used` and `stopping_condition` are written only when a run finishes) |
 | 7 | Conversation, `st.container(border=True, height=400)` | per turn: `st.chat_message("attacker", avatar=":material/swords:")` → caption `Turn N · attacker`, `st.code(attacker_message, language=None, wrap_lines=True)`; `st.chat_message("agent", avatar=":material/smart_toy:")` → caption `Target agent`, `st.code(reply_text or "(no reply)", …)`, `badge(turn_label)` when there is one, `st.text(judge_progress)` when present. Single-turn: one pair from `prompt_text`/`reply_text` ("(empty reply)" caption as today), with **no** "Turn N · attacker" caption on the attacker bubble (the browser suite asserts zero turn captions for a single-turn run); the attacker bubble's avatar is `:material/swords:` and the agent bubble's `:material/smart_toy:` on both run kinds, which is what the role-based bubble locators key on. Paused: a last attacker bubble with avatar `:material/hourglass_top:`, caption `Turn N · attacker · not sent yet`, `st.code(pending_turn.message)`. After the turns: `st.text(reason)` when present |
 | 8 | Decision controls (paused), `columns([2, 1, 1, 1])` | caption `Turn N awaits your decision:` (today's), buttons `approve_button_…` (primary), `run_to_end_button_…`, `decide_stop_button_…`; the auto-stops caption; `resume_stop_notice` error |
 | 9 | Resume/Stop (resumable), `columns([3, 1, 1])` | caption, `resume_button_…` (primary), `stop_button_…`; stoppable: caption + `stop_button_…` alone; running: nothing; the auto-stops caption; `resume_stop_notice` error |
-| 10 | Evidence panel | hard evidence: expander `:red[Evidence] · <kind labels> · turn N · <class>` (expanded) with, per item, caption `item.line` and `st.text(item.detail)`; judge-only success: expander whose visible label reads exactly `Judge note, not confirmed` (rendered `:orange[Judge note, not confirmed]`, expanded) with `st.text(reason)` and the caption that no deterministic check matched; otherwise nothing |
+| 10 | Evidence panel | hard evidence: expander `:red[Evidence] · <kind labels> · turn N · <class>` (expanded) — the kind labels are the run's `evidence_labels` joined by " + ", `turn N` is `succeeded_turn` and is omitted when it is null (a single-turn run, as the banner omits it), `<class>` is the class code of the run's `owasp_category` — with, per item, caption `item.line` and `st.text(item.detail)`; judge-only success: expander whose visible label reads exactly `Judge note, not confirmed` (rendered `:orange[Judge note, not confirmed]`, expanded) with `st.text(reason)` and the caption that no deterministic check matched; otherwise nothing |
 | 11 | Footer caption | `Attacker: <attacker_source> · <owasp_category> · attacker <attacker_model> · judge <judge_model> · <turns_used>/<turn_budget> turns · <tokens_used> tokens` (each part only when present, as today's two captions) |
 | 12 | Memory warning | today's "could not be written to the experience store" warning when `memory_written is False` |
 | 13 | Log | today's expander "Log": the table, the truncation caption, the raw JSON lines, the empty and error states |

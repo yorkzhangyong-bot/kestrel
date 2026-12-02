@@ -74,7 +74,10 @@ with `st.session_state["runs_table_prev"]`; a non-empty row list that differs fr
 included** (the reviewer's `probe_precedence`: without that, the same row cannot be selected again after an
 epoch bump, since the previous rows would still equal it). `epoch` (`st.session_state["runs_table_epoch"]`) is
 bumped whenever `run_selection` changes through any other control (the selectbox, a recent-run button, the Attack
-page, the source link), so the table re-renders under a new key with no stale highlight; a test that injects a
+page, the source link), and by `reload_runs()` whenever an action reloads the list (a run, a replay, a resume, a
+stop, a decision: the rows shift, and Streamlit keeps a dataframe's selection by key, so a kept key would highlight
+whichever run slid into the old index — review round 1, finding 3), so the table re-renders under a new key with no
+stale highlight; a test that injects a
 selection must use the live key (`runs_table_<target>_<epoch>` after the bumps so far); a new target id starts
 unselected without the application writing to a widget key.
 
@@ -91,9 +94,14 @@ through the "Open a run" selectbox (D14).
 
 **Decision**: the by-verdict charts, the Profile by-family chart and the experiment arm chart are `st.bar_chart`
 calls over a pandas object (pandas is already what today's `ui/app.py` imports for every table; no new
-dependency). Per-bar colours come from a colour column of hex strings in a long-format frame
-(`st.bar_chart(frame, x="label", y="count", color="colour")`, probed: the Vega-Lite spec's colour scale range is
-exactly the hex list); the arm chart's two series use `color=[confirmed, suspected]`.
+dependency). Per-bar colours come from `color=[…]` over a wide frame — one column per label present, the counts
+on the diagonal, the labels as an explicit `label` column passed as `x=` with `y=` the label columns — so the
+Vega-Lite colour scale names its domain (the labels) next to its range (the hex list), and `x_label=""` with
+`y_label=""` keeps both axes untitled. A long frame with a colour column set only the range, which Vega-Lite paired
+with its alphabetical default domain (review round 1, finding 1); an x taken from the index made Streamlit reset
+the index in place, a pandas deprecation (round 2, finding 5); an explicit `y=` titles the count axis unless
+`y_label=""` is passed (round 3, finding 1). The arm chart's two series use `x="arm"`,
+`color=[confirmed, suspected]` and `stack=False`.
 
 **Rationale**: probed — a bar chart appears in `AppTest` as `at.get("vega_lite_chart")[i]` (an `UnknownElement`;
 the name `arrow_vega_lite_chart` returns nothing), whose `.proto.datasets[0].data.data` converts back with
@@ -183,7 +191,7 @@ REFERENCE_CSS + BADGE_CSS`. The equality test compares `REFERENCE_CSS` with the 
 orange, yellow, green, blue, violet, gray, primary, rainbow) have no slate, so an `unclear` badge could not differ
 from `error`'s gray. The owner allowed an HTML badge whose text is a fixed contract label (Clarifications,
 question 2). The Runs table keeps colouring its verdict cells through the pandas Styler (today's pattern), the
-charts through a colour column (D4), the heat map through the tiles' inline styles (D8). Recent-run buttons carry
+charts through a `color=[…]` list over a wide frame (D4), the heat map through the tiles' inline styles (D8). Recent-run buttons carry
 the label word as plain text with no colour (a button label cannot carry HTML; owner, review round 1).
 
 ## D8 — The four HTML sites and the escaping rule
@@ -411,7 +419,9 @@ it; a null verdict reads as today's "—"). Each `Turn N` row applies the chat-b
 comparison's own per-turn verdict for that side (`turns[].source_verdict` / `turns[].replay_verdict`, which the
 API derives for both sides, the last-turn rule of #59 included) plus that run's own evidence items at that turn
 — the replay side's from the replay run's detail `evidence[]`, the source side's from
-`api_client.get_run(source_run_id)` (an existing endpoint); a single-turn pair's one synthetic turn is turn 1
+`api_client.get_run(source_run_id)` (an existing endpoint), fetched only when `source_hard_evidence` is true
+(a source without hard evidence carries no item) and shown as today's error element when it fails, the Turn
+cells then falling back to the per-turn verdicts alone; a single-turn pair's one synthetic turn is turn 1
 (`build_comparison` emits it for both sides); a turn whose `sent` is false reads "not sent" as today; a cell with
 a null verdict and no item reads as today's "—". The hard-evidence, judge-model and judge-prompt rows and the
 outcome stay the API's values verbatim.
@@ -449,7 +459,8 @@ caption is omitted then too); the resumable banner's turn N is `len(detail["turn
 plus one, the turn the run was in when it stopped — never `turns_used`: the claim's INSERT in
 `src/kestrel/store.py` leaves `turns_used` null and only `finish_run` writes it, and `api/main.py::run_detail`
 passes it through, so it is null for every in-progress run and `None + 1` would raise (review round 3, finding
-1); the paused banner's N is `pending_turn.turn`. The metrics row shows "—" for `turns_used` and `tokens_used`
+1); the paused banner's N is `pending_turn.turn`, and the "before turn N" clause is omitted when `pending_turn`
+is null, as the auto-stops clause is. The metrics row shows "—" for `turns_used` and `tokens_used`
 when they are null (every paused, resumable, stoppable or running run), as today's footer already omits them. A
 replay run with a recorded outcome takes its lead and alert kind from `replay_outcome` (fixed → "Held on
 replay", success; still_vulnerable → "Still vulnerable on replay", error; inconclusive → "Inconclusive on

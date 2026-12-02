@@ -35,8 +35,9 @@ Badge rendering: a badge is HTML (`<span class="kbadge" style="background:<bg>;c
 `unsafe_allow_html=True`, its `.kbadge` rule in one separate `<style>` block after the reference's CSS) whose text
 is one of the eight labels above and nothing else — never a run-derived string, never an API message
 (`contracts/safety.md`). Streamlit's named badge colours have no slate, which is why the badge is HTML. The Runs
-table colours its verdict cells through the pandas Styler with the same hex pairs, the charts through a colour
-column, the heat map through the tiles' inline styles. The recent-run buttons show the label word as plain text
+table colours its verdict cells through the pandas Styler with the same hex pairs, the charts through a
+`color=[…]` list over a wide frame (one column per label present, so the colour scale's domain is explicit), the
+heat map through the tiles' inline styles. The recent-run buttons show the label word as plain text
 with no colour: a button label cannot carry HTML (owner, review round 1).
 
 ## The banner row — one per run view (owner decision, review round 1)
@@ -61,7 +62,9 @@ when there is none; "at turn N" is omitted for a single-turn run, as today. The 
 `evidence_labels` (a pre-013 run's derived "canary"), joined by " + " exactly as today's headline joins them.
 "auto-stops <idle_stop_at>" is omitted when `idle_stop_at` is null (the API returns none while
 `last_activity_at` is null; today's caption is omitted the same way). The paused banner's N is
-`pending_turn.turn`; the resumable banner's N is `len(detail["turns"]) + 1` — the run detail's recorded turns
+`pending_turn.turn`, and "waiting for you before turn N" is omitted the same way when `pending_turn` is null (the
+spec's "paused run with no pending message yet" edge case: the lead and the controls still render); the
+resumable banner's N is `len(detail["turns"]) + 1` — the run detail's recorded turns
 plus one, the turn the run was in when it stopped — never `turns_used`, which the store writes only when a run
 finishes and which is therefore null for every in-progress run (review round 3, finding 1).
 
@@ -141,7 +144,11 @@ One rule for both sides (review round 2, finding 6):
 | Turn N | the chat-badge rule, `turn_label`, over the comparison's own per-turn verdict for this side (`turns[].source_verdict`) plus the source run's own evidence items at turn N (from `api_client.get_run(source_run_id)`'s `evidence[]`) | the same over `turns[].replay_verdict` plus the replay run's own items at turn N (its detail's `evidence[]`); "not sent" when `sent` is false, as today |
 
 A single-turn pair's one synthetic turn is turn 1 (`build_comparison` emits `position=1` for both sides); a
-cell with a null verdict and no evidence item at that turn reads as today ("—").
+cell with a null verdict and no evidence item at that turn reads as today ("—"). The source run's detail is
+fetched only when the comparison's `source_hard_evidence` is true — a source without hard evidence carries no
+evidence item (feature 013: any item ends the run with hard evidence), so no fetch is needed to know its cells
+— and an `ApiError` on that fetch is shown as today's error element while the Turn cells fall back to the
+per-turn verdicts alone (analysis finding C2).
 
 The outcome line, the multi-turn caption, the source link, replayability, the blocked reason and the advisory
 stay API-computed and verbatim.
@@ -190,7 +197,9 @@ A run's `owasp_category` is the full class string (`"LLM01: Prompt Injection"`);
 
 One bar per label present among the selected target's **non-replay** runs (replays excluded, like the cards and
 the heat map; runs with no label excluded), in the table's label order, the bar's colour the label's background
-colour (a colour column of hex strings; probed in research D4). The Profile tab's by-verdict chart is the same
+colour: a wide frame with one column per label present, the counts on the diagonal and the labels as an explicit
+`label` column passed as `x=`, with `color=[…]` in the same order, so the colour scale names its domain next to its
+range, and `x_label=""`, `y_label=""`, so neither axis carries a title (research D4). The Profile tab's by-verdict chart is the same
 series; its by-family chart and its recent summaries come from the memory records. A test reads each chart's data
 back and compares the counts with the run list.
 
