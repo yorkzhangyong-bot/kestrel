@@ -244,8 +244,10 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         events.emit("key.mismatch", logging.ERROR,
                     message="The encryption key doesn't match the one used to save targets, so saved auth header "
                             "values can't be read. Restore the old key, or re-enter the values.")
-    # Feature 017 (D11): the demo-target guard, then adoption of unowned targets by the first admin, every
-    # start-up, in either mode, both idempotent — never only at migration time (owner, Clarifications).
+    # Feature 017 (D11): the demo-target guard (hosted mode only, FR-033 - local mode has no identity concept at
+    # all), then adoption of unowned targets by the first admin (either mode), every start-up, both idempotent -
+    # never only at migration time (owner, Clarifications; review finding 5d corrected this comment, which
+    # wrongly said "in either mode" for the demo guard too).
     if (settings.mode == "hosted" and settings.demo_enabled and settings.demo_target_id is not None
             and settings.demo_email is not None):   # demo_email is never None while demo_enabled (load_settings)
         assignment = store.assign_demo_target(settings.demo_target_id, settings.demo_email,
@@ -367,7 +369,10 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
     app.state.clock = clock
     app.add_exception_handler(RequestValidationError, _validation_error)
     app.add_exception_handler(_Unauthorized, _unauthorized_handler)
-    app.add_exception_handler(_AuthError, _auth_error_handler)
+    # Starlette's own stub wants a handler typed (Request, Exception); the two lines above already carry this
+    # same mismatch at master (review finding 8) - narrowing just this one differently from its neighbours would
+    # read as a real type difference where there is none.
+    app.add_exception_handler(_AuthError, _auth_error_handler)  # type: ignore[arg-type]
 
     @app.get("/api/me", response_model=MeOut)
     async def get_me(caller: Caller = Depends(authenticate)) -> Any:

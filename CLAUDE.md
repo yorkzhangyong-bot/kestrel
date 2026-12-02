@@ -750,8 +750,12 @@ same commit. Before opening any implementation PR, review this file and add anyt
   role, demo_target_id)`; local mode skips both and is always `Caller(None, "admin")`. `require_admin`/
   `require_not_demo` are **FastAPI dependencies** (`Depends(...)` on the route, never a plain in-body call):
   per-route `Depends()` params are resolved before the request body is validated against its Pydantic model, so a
-  refused caller sending a malformed body still gets 403, never a 422 that would leak past the gate first (proven
-  empirically with scratch probes, not assumed). `visible_target`/`visible_run` raise the **same** exception a
+  refused caller sending a **well-formed body with bad field values** still gets 403/401, never the 422 those
+  field errors would otherwise produce (proven empirically with scratch probes, not assumed) — **but a
+  syntactically malformed JSON body is a different case**: FastAPI answers 422 `json_invalid` before any
+  dependency runs at all, before even the token check, so an unauthenticated caller sending `{not json` gets 422
+  like anyone else (review finding 5a corrected this entry, which originally overstated the ordering as covering
+  every malformed body). `visible_target`/`visible_run` raise the **same** exception a
   missing id would, so a target or run the caller may not see answers byte-for-byte like a 404 (comparing "B
   asking about A's real id" to "B asking about a missing id" needs both ids replaced with one placeholder token
   first, since the not-found message legitimately echoes the queried id back). `Settings.role_for(email)` assumes
@@ -759,11 +763,15 @@ same commit. Before opening any implementation PR, review this file and add anyt
   builds a `Settings` directly (never through `load_settings`) must normalise those two fields itself or a
   mixed-case identity silently gets `role=None`.
   **Schema v13** rebuilds `targets` by the v9/v10 procedure (`AUTOINCREMENT` on `id`, since SQLite cannot `ALTER`
-  it in): a partial unique index `uq_targets_owner_name` (owner, name) is created **only inside `_migrate`**,
-  never the schema script, so a fresh database gets it through the same migration path an upgraded one does; local
-  mode keeps a separate, global unique index instead (`unique_names_everywhere=True` on `TargetStore`), since one
-  operator owns everything there. **The demo guard** runs at every start-up, in either mode, right before adoption
-  (never only at migration time): `store.assign_demo_target(target_id, demo_email, admins=...)` gives the demo
+  it in): `uq_targets_owner_name` is a **unique expression index** on `(coalesce(owner_email, ''), name_key)` —
+  no `WHERE` clause, so it is not a partial index (review finding 5b corrected this entry) — created **only
+  inside `_migrate`**, never the schema script, so a fresh database gets it through the same migration path an
+  upgraded one does; local mode runs an **application-level check** instead
+  (`TargetStore._refuse_if_name_taken_everywhere`, `store.py:938`, `unique_names_everywhere=True`) — there is no
+  separate index for it (review finding 5c corrected this entry: no such index exists). **The demo guard** runs
+  at every **hosted-mode** start-up, right before adoption (never only at migration time, and never in local
+  mode, which has no identity concept at all — review finding 5d corrected this entry, which wrongly said
+  "either mode"; the matching code comment at `api/main.py:247-248` was equally misleading and is now fixed too): `store.assign_demo_target(target_id, demo_email, admins=...)` gives the demo
   email ownership only when the named target is unowned, admin-owned, or already demo-owned (never taking over
   another user's target) — four possible outcomes (`assigned`/`refused`/`missing`/`collision`), each its own log
   line, target ids only, never touching any other target. **The claim-time demo count**: `store.claim_run(...,
@@ -800,8 +808,10 @@ same commit. Before opening any implementation PR, review this file and add anyt
   instead of the app. **The `get_me` allow-list**: `tests/unit/test_ui_safety.py`'s pinned `api_client`
   function set grew by exactly one, `get_me` (24 → 25). **FR-044's four touched pre-existing tests**
   (`test_api_token.py`, `test_api_base.py`, `test_api_connection_tests.py`, `test_run_log_api.py`) each gained one
-  allowed identity header and kept every existing assertion — if any *other* pre-existing test needs a change to
-  pass, the new code is wrong, not the test. **The e2e host-mapping harness** (research D19,
+  allowed identity header and kept every existing assertion, **plus one fifth** (review finding 6, missed by the
+  original count): `test_optional_extra.py`'s `FIXED_STACK` gained `"authlib"`, a necessary consequence of the
+  one new dependency, already explained in that test's own docstring — if any *other* pre-existing test needs a
+  change to pass, the new code is wrong, not the test. **The e2e host-mapping harness** (research D19,
   `tests/e2e/test_us017_demo.py`): the hosted address guard refuses loopback with no exception, so reaching the
   *real*, locally-running HS-code target needs the target registered under a fake, public-looking host name
   (`hs-target.test`) an injected `resolver` maps to a real public address (`8.8.8.8`) for the guard's own check,
