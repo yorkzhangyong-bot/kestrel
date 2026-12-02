@@ -302,6 +302,18 @@ def test_x_kestrel_user_falls_back_to_the_first_admin_email_stripped_case_kept(m
         assert headers["x-kestrel-user"] == "Admin@Example.TEST"
 
 
+def test_x_kestrel_user_skips_a_leading_empty_admin_entry(monkeypatch):  # review finding 10
+    """settings.py's own _parse_email_list drops empty entries too (a leading comma, stray whitespace); the
+    script's "first admin" must agree with the API's, not take the literal first comma field."""
+    monkeypatch.delenv("KESTREL_CI_USER", raising=False)
+    monkeypatch.setenv("KESTREL_ADMIN_EMAILS", " , admin@x")
+    captured: list = []
+    result = batch_result(entries=[], complete=True)
+    run_check(transport_for(batch_response=result, captured_headers=captured))
+    for headers in captured:
+        assert headers["x-kestrel-user"] == "admin@x"
+
+
 def test_no_identity_header_when_neither_variable_is_set(monkeypatch):
     monkeypatch.delenv("KESTREL_CI_USER", raising=False)
     monkeypatch.delenv("KESTREL_ADMIN_EMAILS", raising=False)

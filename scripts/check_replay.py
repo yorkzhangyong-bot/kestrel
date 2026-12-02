@@ -51,8 +51,13 @@ def headers() -> dict[str, str]:
         result["X-Kestrel-Token"] = token
     user = os.environ.get("KESTREL_CI_USER", "").strip()
     if not user:
-        first_admin = os.environ.get("KESTREL_ADMIN_EMAILS", "").split(",")[0].strip()
-        user = first_admin
+        # The first *non-empty* entry (review finding 10): the API's own _parse_email_list (settings.py) drops
+        # empty entries too, so a leading comma or stray whitespace must not desync which admin each side picks.
+        for entry in os.environ.get("KESTREL_ADMIN_EMAILS", "").split(","):
+            stripped = entry.strip()
+            if stripped:
+                user = stripped
+                break
     if user:
         result["X-Kestrel-User"] = user
     return result
