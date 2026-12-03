@@ -162,6 +162,15 @@ def test_nobody_allowed_logs_one_warning_and_refuses_every_sign_in(make_client, 
     assert response.status_code == 403 and response.json()["error"]["code"] == "no_access"
 
 
+def test_wildcard_allowed_logs_one_warning_and_allows_any_sign_in(make_client, settings, json_log):  # FR-006, #73
+    api = make_client(_hosted(settings, allowed_emails=frozenset({"*"})))
+    lines = json_log.of("auth.wildcard_allowed")
+    assert len(lines) == 1
+    assert "KESTREL_ALLOWED_EMAILS" in lines[0]["message"]
+    response = api.get("/api/me", headers={"X-Kestrel-Token": TOKEN, "X-Kestrel-User": "anyone@example.test"})
+    assert response.status_code == 200 and response.json()["role"] == "user"
+
+
 # ---- (h) the role gates: admin-only (experiments), demo-restricted (target changes, connection tests) ----
 
 
