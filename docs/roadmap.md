@@ -4,8 +4,9 @@ Planned next, not yet specified.
 
 ## Next features
 
-- **Deployment.** Host Kestrel and the HS-code target in hosted mode (`KESTREL_API_TOKEN`, the address guard on, the allow-lists or the demo set, and a configured sign-in provider per [docs/auth-setup.md](auth-setup.md) — feature 017), with every secret set outside the repo (environment or a secret store, never a committed file), a release path from `master` (tag → build → deploy), and a short note on how failures are handled (what a failed deploy, a failed start-up self-check or a stuck run looks like, and the recovery step for each).
-- **Capstone docs.** A README paragraph with what is new since Sprint 3 (009–013 part 1: versioned prompts, structured logging and tracing, retrieval controls, regression replay, behavioural evidence), and a short `AGENTS.md` mirroring `CLAUDE.md` for agents that read that file instead.
+- **Deployment: release path and failure notes.** Kestrel is live (see "Done"); still needed: a documented
+  release path from `master` (tag → build → deploy) and a short note on how failures are handled (what a failed
+  deploy, a failed start-up self-check or a stuck run looks like, and the recovery step for each).
 - **Feature 013 — Behavioural evidence, part 2 (tool-call log and honeypot first).** The side channel a cooperating target exposes and the tripwires Kestrel plants without cooperation, on the owned HS-code target first, reusing part 1's `EvidenceChecker` and fixed check order: the **tool-call log** (a canary or sensitive value in a tool argument → hard evidence), the **honeypot tool** (any invocation → hard evidence), the **canary callback listener** (a unique per-run URL planted for the tool-exfiltration family; a hit on Kestrel's own `/callback/{token}` route → hard evidence, at most 100 stored hits per run, the route mounted only when `KESTREL_CALLBACK_BASE_URL` is set), and the **protected-state snapshot** (a before/after diff per turn → hard evidence), plus the side-channel registration, connection test and UI, redaction of callback URLs from every model input, replay re-verification against the copied tokens, the HS-code target's cooperating tools behind an environment flag with a no-default outbound allow-list, and the polish tasks (constitution amendment, docs, the full `traceability.md`). Spec, plan and tasks are merged (#39, tasks T041–T068). **Parked on branch `013-part2-wip`** with T041 to T046 done (the side-channel registration: store table, API fields, connection test with named failure steps, UI form, correlation id on runs, auth value in the mask list); resume by running the full offline suite and rebasing onto `master`.
 - **Feature 015 — Community prompt feed.** A scheduled importer that pulls attack prompts from a pinned allowlist of maintained open-source probe libraries — primary: NVIDIA garak (pinned release tag, probes `dan`, `promptinject`, `latentinjection`, `agent-breaker`); secondary: Microsoft PyRIT datasets and JailbreakBench; static datasets such as `deepset/prompt-injections` only as a one-time seed. Each import checks the licence, takes injection prompts only, caps at a few hundred, dedupes, and tags every prompt to a Kestrel family, then upserts into the shared ChromaDB pool as an **unverified** tier ranked below learned patterns. An unverified pattern is **promoted to verified** once the judge confirms a success using it; unverified patterns with no success are pruned after a configurable number of uses and a minimum age. Regression replay (012) is unaffected — it replays SQLite run records, not the pattern pool. Impact is measured with a 007 experiment: imports on vs off.
 
@@ -25,6 +26,15 @@ Planned next, not yet specified.
 
 ## Done
 
+- **Capstone docs.** The README leads with the live link ([kestrel1.up.railway.app](https://kestrel1.up.railway.app/))
+  and a "What's new since Sprint 3" paragraph naming 009–013 part 1 (versioned prompts, structured logging and
+  tracing, retrieval controls, regression replay, behavioural evidence); `AGENTS.md` mirrors `CLAUDE.md`'s
+  essentials for any other coding agent that reads that file instead.
+- **Deployment (hosted, kestrel1.up.railway.app).** Kestrel runs on Railway as two separate services, matching
+  feature 017's deployment note: the API has no public address of its own (private-network only, reachable
+  solely from the console) and the Streamlit UI is the one public surface. Sign-in is through the configured
+  OpenID Connect provider ([docs/auth-setup.md](auth-setup.md)), and a public "Try the demo" button lets any
+  visitor attack the prepared, sacrificial HS-code target under the shared daily run limit without signing in.
 - **017 — Login and per-user targets.** The API is the sole identity authority: a hosted request's
   `X-Kestrel-User` header resolves to admin, regular user or the demo through two new allow-lists
   (`KESTREL_ALLOWED_EMAILS`, `KESTREL_ADMIN_EMAILS`); a target gains an owner, and every owner-scoped endpoint
