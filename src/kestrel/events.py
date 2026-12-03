@@ -104,6 +104,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     # demo assignment. All unscoped, none carrying an email.
     "auth.refused": ("reason_kind",),
     "auth.nobody_allowed": (),
+    "auth.wildcard_allowed": (),   # issue #73: KESTREL_ALLOWED_EMAILS=* is active; unscoped, no email
     "demo.target_assigned": ("target_id",),
     "demo.target_refused": ("target_id",),
     "demo.target_missing": ("target_id",),

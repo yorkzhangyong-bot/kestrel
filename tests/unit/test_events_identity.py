@@ -13,6 +13,10 @@ def test_the_catalogue_carries_the_six_new_entries_with_their_exact_fields():
     assert events.CATALOGUE["owner.name_collision"] == ("target_id", "existing_target_id")
 
 
+def test_the_catalogue_carries_the_wildcard_allow_list_warning():  # FR-006, issue #73
+    assert events.CATALOGUE["auth.wildcard_allowed"] == ()
+
+
 def test_auth_refused_renders_one_unscoped_line_with_no_run_id(json_log):
     events.emit("auth.refused", reason_kind="not_owner", scoped=False)
     lines = json_log.of("auth.refused")

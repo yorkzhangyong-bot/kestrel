@@ -140,12 +140,13 @@ class Settings:
         """The identity's role (feature 017, data-model.md): the admin list first; then, when `email` equals the
         configured demo email, `"demo"` while the demo is on and `None` while it is off — whatever the allow-list
         says (FR-007, review finding 4: the demo identity is never a regular user just because an operator also
-        listed it); then the allow-list; else `None`. `email` is assumed already normalised (`normalise_email`)."""
+        listed it); then the allow-list, where the literal entry `*` matches any email (issue #73); else `None`.
+        `email` is assumed already normalised (`normalise_email`)."""
         if email in self.admin_emails:
             return "admin"
         if self.demo_email is not None and email == self.demo_email:
             return "demo" if self.demo_enabled else None
-        if email in self.allowed_emails:
+        if email in self.allowed_emails or "*" in self.allowed_emails:
             return "user"
         return None
 
@@ -179,13 +180,21 @@ def normalise_email(value: str) -> str:
     return value.strip().lower()
 
 
-def _parse_email_list(raw: str, *, variable: str) -> list[str]:
+def _parse_email_list(raw: str, *, variable: str, allow_wildcard: bool = False) -> list[str]:
     """`KESTREL_ALLOWED_EMAILS`/`KESTREL_ADMIN_EMAILS` (feature 017, FR-006): comma-separated, each entry
-    normalised, empty entries dropped; an entry without '@' refuses to start."""
+    normalised, empty entries dropped; an entry without '@' refuses to start. The literal entry `*` means "every
+    signed-in email" (issue #73) and is accepted only where `allow_wildcard` is set (`KESTREL_ALLOWED_EMAILS`);
+    on `KESTREL_ADMIN_EMAILS` a `*` always refuses to start, since it would make every signed-in visitor an admin."""
     entries = []
     for entry in raw.split(","):
         email = normalise_email(entry)
         if not email:
+            continue
+        if email == "*":
+            if not allow_wildcard:
+                raise SettingsError(f"{variable} must not contain '*' (it would make every signed-in email an "
+                                     "admin); use KESTREL_ALLOWED_EMAILS=* instead.")
+            entries.append(email)
             continue
         if "@" not in email:
             raise SettingsError(f"{variable} entries must be email addresses, not {entry.strip()!r}.")
@@ -340,7 +349,8 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
 
     # Feature 017: identity settings, validated in both modes (a bad value is caught early even in local mode,
     # FR-031); local mode then ignores every one of them for access.
-    allowed_emails = frozenset(_parse_email_list(setting("KESTREL_ALLOWED_EMAILS"), variable="KESTREL_ALLOWED_EMAILS"))
+    allowed_emails = frozenset(_parse_email_list(setting("KESTREL_ALLOWED_EMAILS"), variable="KESTREL_ALLOWED_EMAILS",
+                                                 allow_wildcard=True))
     admin_emails = tuple(_parse_email_list(setting("KESTREL_ADMIN_EMAILS"), variable="KESTREL_ADMIN_EMAILS"))
     raw_demo_enabled = setting("KESTREL_DEMO_ENABLED", "off")
     if raw_demo_enabled not in ("on", "off"):

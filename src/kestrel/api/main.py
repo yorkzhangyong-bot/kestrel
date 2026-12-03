@@ -79,6 +79,7 @@ ADMIN_ONLY_MESSAGE = "Experiments are available to admins only."
 DEMO_RESTRICTED_MESSAGE = "The demo account can't change targets or run connection tests."
 NOBODY_ALLOWED_MESSAGE = ("Nobody can sign in: KESTREL_ALLOWED_EMAILS, KESTREL_ADMIN_EMAILS and "
                          "KESTREL_DEMO_ENABLED are all empty or off.")
+WILDCARD_ALLOWED_MESSAGE = "KESTREL_ALLOWED_EMAILS is '*': every signed-in email is allowed as a regular user."
 
 
 class _Unauthorized(Exception):
@@ -271,6 +272,8 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
     if (settings.mode == "hosted" and not settings.allowed_emails and not settings.admin_emails
             and not settings.demo_enabled):
         events.emit("auth.nobody_allowed", logging.WARNING, message=NOBODY_ALLOWED_MESSAGE, scoped=False)
+    if settings.mode == "hosted" and "*" in settings.allowed_emails:
+        events.emit("auth.wildcard_allowed", logging.WARNING, message=WILDCARD_ALLOWED_MESSAGE, scoped=False)
     # Feature 014 (research D14): the start-up sweep moves into `lifespan` below - the saver's own methods are
     # async-only, and `create_app`'s own synchronous body runs inside uvicorn's already-running event loop, where
     # a nested asyncio.run would fail. Only the pre-existing, unconditional close of every non-checkpointed row

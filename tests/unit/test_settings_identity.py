@@ -28,6 +28,25 @@ def test_an_entry_without_an_at_sign_refuses_to_start(variable):  # FR-006
         load_settings({variable: "not-an-email"})
 
 
+# ---- the '*' wildcard (FR-006, issue #73): KESTREL_ALLOWED_EMAILS only, never KESTREL_ADMIN_EMAILS ----
+
+
+def test_allowed_emails_wildcard_parses_without_an_at_sign():
+    settings = load_settings({"KESTREL_ALLOWED_EMAILS": "*"})
+    assert settings.allowed_emails == frozenset({"*"})
+
+
+def test_allowed_emails_wildcard_mixed_with_other_entries_still_parses():
+    settings = load_settings({"KESTREL_ALLOWED_EMAILS": "*, alice@example.test"})
+    assert settings.allowed_emails == frozenset({"*", "alice@example.test"})
+
+
+@pytest.mark.parametrize("value", ["*", "*,admin@example.test", "admin@example.test,*"])
+def test_a_wildcard_in_admin_emails_refuses_to_start(value):
+    with pytest.raises(SettingsError, match="KESTREL_ADMIN_EMAILS"):
+        load_settings({"KESTREL_ADMIN_EMAILS": value})
+
+
 def test_the_identity_defaults_are_empty_and_the_demo_is_off_with_a_default_limit_of_10():  # FR-006, FR-031
     settings = load_settings({})
     assert settings.allowed_emails == frozenset()
@@ -78,6 +97,7 @@ def test_demo_max_runs_must_be_a_positive_whole_number():  # FR-031
 @pytest.mark.parametrize("env", [
     {"KESTREL_ALLOWED_EMAILS": "nope"},
     {"KESTREL_ADMIN_EMAILS": "nope"},
+    {"KESTREL_ADMIN_EMAILS": "*"},
     {"KESTREL_DEMO_ENABLED": "sure"},
     {"KESTREL_DEMO_ENABLED": "on"},
     {"KESTREL_DEMO_ENABLED": "on", "KESTREL_DEMO_EMAIL": "demo@example.test", "KESTREL_ADMIN_EMAILS": "demo@example.test"},
@@ -121,4 +141,20 @@ def test_role_for_the_demo_email_is_none_while_the_demo_is_off_even_on_the_allow
     # The demo email is configured (KESTREL_DEMO_EMAIL set) but the demo switch itself is off: this identity is
     # never allowed, whatever the allow-list says (FR-007) - not demoted to a plain "user".
     settings = _settings(KESTREL_DEMO_EMAIL="demo@example.test", KESTREL_ALLOWED_EMAILS="demo@example.test")
+    assert settings.role_for("demo@example.test") is None
+
+
+def test_role_for_any_email_is_user_when_the_allow_list_is_a_wildcard():  # FR-006, issue #73
+    settings = _settings(KESTREL_ALLOWED_EMAILS="*")
+    assert settings.role_for("anyone@example.test") == "user"
+    assert settings.role_for("literally.anyone@elsewhere.test") == "user"
+
+
+def test_role_for_an_admin_wins_over_a_wildcard_allow_list():  # FR-006, issue #73
+    settings = _settings(KESTREL_ADMIN_EMAILS="admin@example.test", KESTREL_ALLOWED_EMAILS="*")
+    assert settings.role_for("admin@example.test") == "admin"
+
+
+def test_role_for_the_demo_email_off_still_beats_a_wildcard_allow_list():  # FR-006, FR-007, issue #73
+    settings = _settings(KESTREL_DEMO_EMAIL="demo@example.test", KESTREL_ALLOWED_EMAILS="*")
     assert settings.role_for("demo@example.test") is None
