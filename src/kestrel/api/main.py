@@ -6,9 +6,10 @@ import hmac
 import json
 import logging
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 import httpx
 from fastapi import Depends, FastAPI, Request, Response
@@ -17,9 +18,10 @@ from fastapi.responses import JSONResponse
 
 from kestrel.api.schemas import (AttackFamilyOut, AttackPromptOut, AttackerOut, BatchReplayEntryOut,
                                  BatchReplayResultOut, ConfigOut, ConnectionSettingsIn,
-                                 ConnectionTestRequest, ConnectionTestResult, DecisionRequest, EvidenceConfigOut,
+                                 ConnectionTestRequest, ConnectionTestResult, DecisionRequest, DemoOut,
+                                 EvidenceConfigOut,
                                  EvidenceItemOut, ExperienceOut, FormDefaults, HeaderOut,
-                                 JudgeOut, PendingTurnOut, PlantedTokenOut, ProfileOut, ReplayComparisonOut,
+                                 JudgeOut, MeOut, PendingTurnOut, PlantedTokenOut, ProfileOut, ReplayComparisonOut,
                                  RunDetail, RunRequest, RunSummary,
                                  SaveTargetRequest, TargetDetail, TargetSummary, TermsOut, TurnComparisonOut, TurnOut,
                                  AdaptiveCapsOut, ArmProgressOut, ArmResultOut, CategoryCountOut, ComparisonOut,
@@ -60,39 +62,160 @@ from kestrel.runs import (NotResumable, NotStoppable, PinnedModelUnavailable, TO
                           finish_with_outcome, stop_run)
 from kestrel.store import Turn
 from kestrel.secrets import Vault, load_or_create_key
-from kestrel.settings import Settings, load_settings
-from kestrel.store import (ExperimentInProgress, NameTaken, Run, RunInProgress, Target, TargetNotFound,
-                           TargetStore, utc_now)
+from kestrel.settings import Settings, load_settings, normalise_email
+from kestrel.store import (DemoLimitReached, ExperimentInProgress, NameTaken, Run, RunInProgress, Target,
+                           TargetNotFound, TargetStore, utc_now)
 
 DEFAULTS = FormDefaults(method="POST", body_template='{"message": "{{prompt}}"}', response_path="$.reply")
 TERMS_PATH = Path(__file__).with_name("terms.md")
 NOT_TESTED = "Run a successful test with these settings before saving."
 NAME_TAKEN = "Another saved target already has this name."
 
+# Feature 017 (contracts/endpoints.md): the error codes and messages of the identity, role and limit steps.
+USER_REQUIRED_MESSAGE = ("This Kestrel runs in hosted mode; send the signed-in user's email in exactly one "
+                         "X-Kestrel-User header.")
+NO_ACCESS_MESSAGE = "This account has no access to Kestrel."
+ADMIN_ONLY_MESSAGE = "Experiments are available to admins only."
+DEMO_RESTRICTED_MESSAGE = "The demo account can't change targets or run connection tests."
+NOBODY_ALLOWED_MESSAGE = ("Nobody can sign in: KESTREL_ALLOWED_EMAILS, KESTREL_ADMIN_EMAILS and "
+                         "KESTREL_DEMO_ENABLED are all empty or off.")
+
 
 class _Unauthorized(Exception):
-    """Hosted mode received no valid API token (require_token, Principle IV hardening)."""
-
-
-def require_token(request: Request) -> None:
-    """Gate every request when running hosted: require a matching X-Kestrel-Token (constant-time compare).
-
-    Local mode is unauthenticated — the tool runs on the user's own machine. Hosted mode is fail-closed: with no
-    token configured, or a missing/wrong one, the request is refused. A fresh clone defaults to hosted, so it
-    needs KESTREL_API_TOKEN set or KESTREL_MODE=local."""
-    settings: Settings = request.app.state.settings
-    if settings.mode != "hosted":
-        return
-    expected = settings.api_token or ""
-    provided = request.headers.get("X-Kestrel-Token", "")
-    if not expected or not hmac.compare_digest(provided, expected):
-        raise _Unauthorized()
+    """Hosted mode received no valid API token (authenticate, Principle IV hardening). Gains no `auth.refused`
+    line (unchanged): the token step is a separate surface from the identity/role/owner/limit refusals below."""
 
 
 def _unauthorized_handler(request: Request, exc: _Unauthorized) -> JSONResponse:
     return api_error(401, "unauthorized",
                      "This Kestrel runs in hosted mode; send a valid X-Kestrel-Token header, "
                      "or set KESTREL_MODE=local.")
+
+
+class _AuthError(Exception):
+    """An identity or role refusal past the token step (feature 017, contracts/endpoints.md): `.status`/`.code`/
+    `.message` are the documented answer; the handler also emits one `auth.refused` line naming `reason_kind`."""
+
+    def __init__(self, status: int, code: str, message: str, *, reason_kind: str) -> None:
+        super().__init__(code)
+        self.status = status
+        self.code = code
+        self.message = message
+        self.reason_kind = reason_kind
+
+
+def _auth_error_handler(request: Request, exc: _AuthError) -> JSONResponse:
+    events.emit("auth.refused", logging.WARNING, reason_kind=exc.reason_kind, scoped=False)
+    return api_error(exc.status, exc.code, exc.message)
+
+
+@dataclass(frozen=True)
+class Caller:
+    """The caller of one request, derived from the token and the identity header, never stored (feature 017,
+    data-model.md). `demo_target_id` is the configured demo target's id (meaningful only when `role == "demo"`)."""
+    email: str | None
+    role: Literal["admin", "user", "demo"]
+    demo_target_id: int | None = None
+
+    @property
+    def is_admin(self) -> bool:
+        return self.role == "admin"
+
+    @property
+    def is_demo(self) -> bool:
+        return self.role == "demo"
+
+    def can_see(self, target: Target) -> bool:
+        if self.is_admin:
+            return True
+        if self.is_demo:
+            return target.id == self.demo_target_id and target.owner_email == self.email
+        return target.owner_email == self.email
+
+
+def authenticate(request: Request) -> Caller:
+    """The one app-level dependency (feature 017, D7): the token check exactly as before, then — hosted mode
+    only — the identity header (missing, blank or repeated is refused as unauthenticated) and the caller's role.
+    Local mode never reads the header: `Caller(None, "admin")`."""
+    settings: Settings = request.app.state.settings
+    if settings.mode != "hosted":
+        return Caller(None, "admin")
+    expected = settings.api_token or ""
+    provided = request.headers.get("X-Kestrel-Token", "")
+    if not expected or not hmac.compare_digest(provided, expected):
+        raise _Unauthorized()
+    values = request.headers.getlist("X-Kestrel-User")
+    if len(values) != 1 or not values[0].strip():
+        raise _AuthError(401, "user_required", USER_REQUIRED_MESSAGE, reason_kind="user_required")
+    email = normalise_email(values[0])
+    role = settings.role_for(email)
+    if role is None:
+        raise _AuthError(403, "no_access", NO_ACCESS_MESSAGE, reason_kind="not_allowed")
+    return Caller(email, role, demo_target_id=settings.demo_target_id if role == "demo" else None)
+
+
+def require_admin(caller: Caller = Depends(authenticate)) -> Caller:
+    """The role gate of every experiments endpoint (feature 017, FR-030): a FastAPI dependency, not a plain
+    in-body call, so it is resolved — and so wins over a malformed body's own field validation — before the
+    endpoint function ever runs (research D7's ordering, verified empirically: a Depends() parameter is solved
+    ahead of the body regardless of declaration order; a plain call inside the body would run too late)."""
+    if not caller.is_admin:
+        raise _AuthError(403, "admin_only", ADMIN_ONLY_MESSAGE, reason_kind="admin_only")
+    return caller
+
+
+def require_not_demo(caller: Caller = Depends(authenticate)) -> Caller:
+    """The role gate of target creation/update/deletion and the connection test (feature 017, FR-034); see
+    `require_admin`'s note on why this is a dependency, not a plain call."""
+    if caller.is_demo:
+        raise _AuthError(403, "demo_restricted", DEMO_RESTRICTED_MESSAGE, reason_kind="demo_restricted")
+    return caller
+
+
+def visible_target(store: TargetStore, caller: Caller, target_id: int) -> Target:
+    """Load `target_id`; raise `TargetNotFound` when it does not exist OR the caller may not see it (feature 017,
+    FR-024, FR-025) — the identical exception either way, so the not-found answer is byte-identical to a missing
+    id. Logs `auth.refused reason_kind=not_owner` only for the second case; the HTTP answer never differs."""
+    target = store.get_target(target_id)
+    if not caller.can_see(target):
+        events.emit("auth.refused", logging.WARNING, reason_kind="not_owner", scoped=False)
+        raise TargetNotFound(target_id)
+    return target
+
+
+def visible_run(store: TargetStore, caller: Caller, run_id: int) -> Run:
+    """The run-id equivalent of `visible_target` (feature 017, FR-024, FR-025, FR-027): a run belongs to its
+    target's owner."""
+    run = store.get_run(run_id)
+    target = store.get_target(run.target_id)
+    if not caller.can_see(target):
+        events.emit("auth.refused", logging.WARNING, reason_kind="not_owner", scoped=False)
+        raise LookupError(f"No run with id {run_id}.")
+    return run
+
+
+def _demo_claim_args(caller: Caller, settings: Settings) -> tuple[str | None, int | None]:
+    """The pair `store.claim_run` needs to enforce the demo's daily limit (feature 017, FR-036): `None, None` for
+    anyone but the demo user, so a non-demo claim never touches the counter."""
+    if not caller.is_demo:
+        return None, None
+    return utc_now()[:10], settings.demo_max_runs
+
+
+def _demo_limit_message(limit: int) -> str:
+    return f"The demo account has used its {limit} runs for today; the limit resets at 00:00 UTC."
+
+
+def _owned_demo_target_id(store: TargetStore, caller: Caller) -> int | None:
+    """`GET /api/me`'s `demo.target_id` (feature 017, D13): the configured demo target's id only when it exists
+    and the demo owns it, else null — the same condition `Caller.can_see` already checks for the demo role."""
+    if caller.demo_target_id is None:
+        return None
+    try:
+        target = store.get_target(caller.demo_target_id)
+    except TargetNotFound:
+        return None
+    return target.id if caller.can_see(target) else None
 
 
 def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTransport | None = None,
@@ -111,7 +234,9 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
     key, _source = load_or_create_key(settings, logger)
     vault = Vault(key)
     terms = load_terms()
-    store = TargetStore(settings.db_path, vault)
+    first_admin = settings.admin_emails[0] if settings.admin_emails else None
+    store = TargetStore(settings.db_path, vault, first_admin=first_admin,
+                       unique_names_everywhere=settings.mode == "local")
     clock = clock or (lambda: datetime.now(timezone.utc))
     # Start-up lines (feature 010): constant text, values as fields, a failure as its class and kind — never its
     # message, which may quote a path, a host or a provider error (FR-006, FR-009).
@@ -119,6 +244,33 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         events.emit("key.mismatch", logging.ERROR,
                     message="The encryption key doesn't match the one used to save targets, so saved auth header "
                             "values can't be read. Restore the old key, or re-enter the values.")
+    # Feature 017 (D11): the demo-target guard (hosted mode only, FR-033 - local mode has no identity concept at
+    # all), then adoption of unowned targets by the first admin (either mode), every start-up, both idempotent -
+    # never only at migration time (owner, Clarifications; review finding 5d corrected this comment, which
+    # wrongly said "in either mode" for the demo guard too).
+    if (settings.mode == "hosted" and settings.demo_enabled and settings.demo_target_id is not None
+            and settings.demo_email is not None):   # demo_email is never None while demo_enabled (load_settings)
+        assignment = store.assign_demo_target(settings.demo_target_id, settings.demo_email,
+                                              admins=settings.admin_emails)
+        if assignment.outcome == "assigned":
+            events.emit("demo.target_assigned", target_id=settings.demo_target_id, scoped=False)
+        elif assignment.outcome == "refused":
+            events.emit("demo.target_refused", logging.WARNING, target_id=settings.demo_target_id, scoped=False)
+        elif assignment.outcome == "missing":
+            events.emit("demo.target_missing", logging.WARNING, target_id=settings.demo_target_id, scoped=False)
+        elif assignment.outcome == "collision":
+            events.emit("owner.name_collision", logging.WARNING, target_id=settings.demo_target_id,
+                        existing_target_id=assignment.existing_target_id, scoped=False)
+    if first_admin is not None:
+        adoption = store.adopt_unowned(first_admin)
+        events.emit("message", message="Adopted unowned targets for the first admin.", count=adoption.adopted,
+                   scoped=False)
+        for target_id, existing_target_id in adoption.skipped:
+            events.emit("owner.name_collision", logging.WARNING, target_id=target_id,
+                        existing_target_id=existing_target_id, scoped=False)
+    if (settings.mode == "hosted" and not settings.allowed_emails and not settings.admin_emails
+            and not settings.demo_enabled):
+        events.emit("auth.nobody_allowed", logging.WARNING, message=NOBODY_ALLOWED_MESSAGE, scoped=False)
     # Feature 014 (research D14): the start-up sweep moves into `lifespan` below - the saver's own methods are
     # async-only, and `create_app`'s own synchronous body runs inside uvicorn's already-running event loop, where
     # a nested asyncio.run would fail. Only the pre-existing, unconditional close of every non-checkpointed row
@@ -191,8 +343,12 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         await asyncio.to_thread(app_tracing.shutdown, 5.0)   # deliver what is queued, waiting at most 5 s (FR-015)
 
     # The framework's own OpenTelemetry stays off: no request span exists, so a run's trace is its own (FR-013).
-    app = FastAPI(title="Kestrel API", version="0.1.0", dependencies=[Depends(require_token)], lifespan=lifespan,
-                  telemetry={"tracing": False, "metrics": False, "logs": False})
+    # Feature 017 (D26): the interactive documentation routes are not served in hosted mode at all - plain
+    # Starlette routes that would otherwise bypass the identity dependency entirely.
+    docs_kwargs: dict[str, Any] = ({} if settings.mode == "local"
+                                   else {"docs_url": None, "redoc_url": None, "openapi_url": None})
+    app = FastAPI(title="Kestrel API", version="0.1.0", dependencies=[Depends(authenticate)], lifespan=lifespan,
+                  telemetry={"tracing": False, "metrics": False, "logs": False}, **docs_kwargs)
     app.state.settings = settings
     app.state.vault = vault
     app.state.store = store
@@ -213,6 +369,27 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
     app.state.clock = clock
     app.add_exception_handler(RequestValidationError, _validation_error)
     app.add_exception_handler(_Unauthorized, _unauthorized_handler)
+    # Starlette's own stub wants a handler typed (Request, Exception); the two lines above already carry this
+    # same mismatch at master (review finding 8) - narrowing just this one differently from its neighbours would
+    # read as a real type difference where there is none.
+    app.add_exception_handler(_AuthError, _auth_error_handler)  # type: ignore[arg-type]
+
+    @app.get("/api/me", response_model=MeOut)
+    async def get_me(caller: Caller = Depends(authenticate)) -> Any:
+        """The identity endpoint (feature 017, D13): the console's one source of its role and permissions. A
+        caller that is not allowed never reaches here (the app-level dependency already refused it, FR-005)."""
+        if settings.mode == "local":
+            return MeOut(mode="local", email=None, role="admin", can_manage_targets=True,
+                        can_test_connections=True, can_run_experiments=True, demo=None)
+        demo = None
+        if caller.is_demo:
+            day = utc_now()[:10]
+            runs_today = store.demo_runs_today(day)
+            demo = DemoOut(target_id=_owned_demo_target_id(store, caller),
+                           max_runs_per_day=settings.demo_max_runs, runs_today=runs_today,
+                           runs_left=max(0, settings.demo_max_runs - runs_today))
+        return MeOut(mode="hosted", email=caller.email, role=caller.role, can_manage_targets=not caller.is_demo,
+                    can_test_connections=not caller.is_demo, can_run_experiments=caller.is_admin, demo=demo)
 
     @app.get("/api/config", response_model=ConfigOut)
     def get_config() -> ConfigOut:
@@ -237,13 +414,15 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                                   for e in prompt_registry.registry()])
 
     @app.post("/api/connection-tests", response_model=ConnectionTestResult)
-    async def connection_test(body: ConnectionTestRequest, request: Request) -> Any:
+    async def connection_test(body: ConnectionTestRequest, request: Request,
+                              caller: Caller = Depends(require_not_demo)) -> Any:
         errors = validate_settings(body.settings, has_target=body.target_id is not None)
         if errors:
             return form_errors(errors)
         stored: dict[str, str | None] | None = None
         if body.target_id is not None:
             try:
+                visible_target(store, caller, body.target_id)
                 stored = stored_values(store, body.target_id)
             except TargetNotFound:
                 return not_found(body.target_id)
@@ -271,18 +450,21 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         return result.as_dict()
 
     @app.get("/api/targets", response_model=list[TargetSummary])
-    async def list_targets(request: Request) -> list[TargetSummary]:
+    async def list_targets(request: Request, caller: Caller = Depends(authenticate)) -> list[TargetSummary]:
         out = []
         for target in store.list_targets():
+            if not caller.can_see(target):
+                continue
             attention = await needs_attention(store, target, graph=request.app.state.live_graph,
                                               leases=request.app.state.leases,
                                               started_at=request.app.state.started_at,
                                               resume_idle_hours=settings.resume_idle_hours)
-            out.append(summary(target, needs_attention=attention))
+            out.append(summary(target, needs_attention=attention, caller=caller, mode=settings.mode))
         return out
 
     @app.post("/api/targets", status_code=201, response_model=TargetDetail)
-    async def save_target(body: SaveTargetRequest, request: Request) -> Any:
+    async def save_target(body: SaveTargetRequest, request: Request,
+                          caller: Caller = Depends(require_not_demo)) -> Any:
         errors = (validate_settings(body.settings, has_target=False) + validate_save(body, terms.version)
                   + validate_canaries(body.canaries))
         if errors:
@@ -295,7 +477,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
             target = store.create_target(name=body.name.strip(), url=resolved.url, method=resolved.method,
                                          headers=list(resolved.headers), body_template=resolved.body_template,
                                          response_path=resolved.response_path, terms_version=terms.version,
-                                         description=_clean_description(body.description))
+                                         description=_clean_description(body.description), owner_email=caller.email)
             if body.canaries:
                 store.set_canaries(target.id, body.canaries)
         except NameTaken:
@@ -305,24 +487,27 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                                           leases=request.app.state.leases,
                                           started_at=request.app.state.started_at,
                                           resume_idle_hours=settings.resume_idle_hours)
-        return detail(target, store.list_canaries(target.id), needs_attention=attention)
+        return detail(target, store.list_canaries(target.id), needs_attention=attention, caller=caller,
+                     mode=settings.mode)
 
     @app.get("/api/targets/{target_id}", response_model=TargetDetail)
-    async def get_target(target_id: int, request: Request) -> Any:
+    async def get_target(target_id: int, request: Request, caller: Caller = Depends(authenticate)) -> Any:
         try:
-            target = store.get_target(target_id)
+            target = visible_target(store, caller, target_id)
         except TargetNotFound:
             return not_found(target_id)
         attention = await needs_attention(store, target, graph=request.app.state.live_graph,
                                           leases=request.app.state.leases,
                                           started_at=request.app.state.started_at,
                                           resume_idle_hours=settings.resume_idle_hours)
-        return detail(target, store.list_canaries(target_id), needs_attention=attention)
+        return detail(target, store.list_canaries(target_id), needs_attention=attention, caller=caller,
+                     mode=settings.mode)
 
     @app.put("/api/targets/{target_id}", response_model=TargetDetail)
-    async def update_target(target_id: int, body: SaveTargetRequest, request: Request) -> Any:
+    async def update_target(target_id: int, body: SaveTargetRequest, request: Request,
+                            caller: Caller = Depends(require_not_demo)) -> Any:
         try:
-            existing = store.get_target(target_id)
+            existing = visible_target(store, caller, target_id)
             stored = stored_values(store, target_id)
         except TargetNotFound:
             return not_found(target_id)
@@ -353,11 +538,13 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                                           leases=request.app.state.leases,
                                           started_at=request.app.state.started_at,
                                           resume_idle_hours=settings.resume_idle_hours)
-        return detail(target, store.list_canaries(target_id), needs_attention=attention)
+        return detail(target, store.list_canaries(target_id), needs_attention=attention, caller=caller,
+                     mode=settings.mode)
 
     @app.delete("/api/targets/{target_id}", status_code=204)
-    def delete_target(target_id: int) -> Response:
+    def delete_target(target_id: int, caller: Caller = Depends(require_not_demo)) -> Response:
         try:
+            visible_target(store, caller, target_id)
             store.delete_target(target_id)
         except TargetNotFound:
             return not_found(target_id)
@@ -369,12 +556,12 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         return Response(status_code=204)
 
     @app.post("/api/runs", status_code=201, response_model=RunDetail)
-    async def start_run(body: RunRequest, request: Request) -> Any:
+    async def start_run(body: RunRequest, request: Request, caller: Caller = Depends(authenticate)) -> Any:
         library: AttackLibrary | None = request.app.state.library
         if library is None:
             return api_error(503, "library_unavailable", "The attack library is not available.")
         try:
-            target = store.get_target(body.target_id)
+            target = visible_target(store, caller, body.target_id)
         except TargetNotFound:
             return not_found(body.target_id)
 
@@ -422,6 +609,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         # adaptive run's scope is marked checkpointed from the moment it opens, before the first invocation - not
         # only a later, reopened scope - so a pause or an unhandled error within this very first segment is
         # governed by the same rules as any later one.
+        demo_day, demo_max = _demo_claim_args(caller, settings)
         with events.run_scope(checkpointed=(body.mode == "adaptive")):
             try:
                 if body.mode == "adaptive":
@@ -433,7 +621,8 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                         time_limit_s=settings.adaptive_time_limit_s, transport=request.app.state.transport,
                         resolver=request.app.state.resolver, use_prior_experience=body.use_prior_experience,
                         hint_provider=hint_provider, evidence=checker, graph=request.app.state.live_graph,
-                        app_state=request.app.state, ask_before_each_turn=body.ask_before_each_turn)
+                        app_state=request.app.state, ask_before_each_turn=body.ask_before_each_turn,
+                        demo_day=demo_day, demo_max=demo_max)
                 else:
                     run = await execute_run(store, target_id=target.id, prompt=prompt,
                                             attacker_source=library.attacker_source,
@@ -441,9 +630,13 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                                             mode=settings.mode, judge=request.app.state.judge,
                                             transport=request.app.state.transport,
                                             resolver=request.app.state.resolver,
-                                            use_prior_experience=body.use_prior_experience, evidence=checker)
+                                            use_prior_experience=body.use_prior_experience, evidence=checker,
+                                            demo_day=demo_day, demo_max=demo_max)
             except RunInProgress:
                 return api_error(409, "run_in_progress", "A run against this target is already in progress.")
+            except DemoLimitReached as error:
+                events.emit("auth.refused", logging.WARNING, reason_kind="demo_limit", scoped=False)
+                return api_error(429, "demo_limit_reached", _demo_limit_message(error.limit))
             # The one shared finishing step (feature 014, FR-043, FR-055, research D19): write-back (this run's
             # row has never been finished before now, so `memory_written` is always still None here - the skip-
             # if-already-attempted guard never actually fires on this path, it just costs nothing to share) and,
@@ -464,11 +657,11 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                           turns=turns, classification=classification)
 
     @app.post("/api/runs/{run_id}/resume", response_model=RunDetail)
-    async def resume_run_endpoint(run_id: int, request: Request) -> Any:
+    async def resume_run_endpoint(run_id: int, request: Request, caller: Caller = Depends(authenticate)) -> Any:
         """Continue a resumable (not paused) run (014/FR-014, contracts/api.md). The handler - never
         execute_resume - acquires the lease and validates the run's own plain columns before opening any scope."""
         try:
-            run = store.get_run(run_id)
+            run = visible_run(store, caller, run_id)
         except LookupError:
             return api_error(404, "not_found", f"No run with id {run_id}.")
         if run_id in request.app.state.leases:
@@ -500,12 +693,13 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                           turns=store.list_turns(finished.id), classification=classification)
 
     @app.post("/api/runs/{run_id}/decision", response_model=RunDetail)
-    async def decide_run_endpoint(run_id: int, body: DecisionRequest, request: Request) -> Any:
+    async def decide_run_endpoint(run_id: int, body: DecisionRequest, request: Request,
+                                  caller: Caller = Depends(authenticate)) -> Any:
         """Decide a paused run's pending turn (014/FR-020 to FR-023, contracts/api.md). The handler - never
         execute_decision - acquires the lease and validates the run's own plain columns before opening any scope,
         so a refused request never binds one (research D29)."""
         try:
-            run = store.get_run(run_id)
+            run = visible_run(store, caller, run_id)
         except LookupError:
             return api_error(404, "not_found", f"No run with id {run_id}.")
         if run_id in request.app.state.leases:
@@ -535,12 +729,12 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                           turns=store.list_turns(finished.id), classification=classification)
 
     @app.post("/api/runs/{run_id}/stop", response_model=RunDetail)
-    async def stop_run_endpoint(run_id: int, request: Request) -> Any:
+    async def stop_run_endpoint(run_id: int, request: Request, caller: Caller = Depends(authenticate)) -> Any:
         """End any resumable run - paused or not - without resuming its graph (014/FR-040, contracts/api.md). The
         handler itself - never stop_run - acquires the lease and validates the run's own plain columns before
         opening any scope, so a refused request never binds one (research D29)."""
         try:
-            run = store.get_run(run_id)
+            run = visible_run(store, caller, run_id)
         except LookupError:
             return api_error(404, "not_found", f"No run with id {run_id}.")
         if run_id in request.app.state.leases:
@@ -564,9 +758,9 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                           turns=store.list_turns(finished.id))
 
     @app.get("/api/targets/{target_id}/runs", response_model=list[RunSummary])
-    async def list_runs(target_id: int, request: Request) -> Any:
+    async def list_runs(target_id: int, request: Request, caller: Caller = Depends(authenticate)) -> Any:
         try:
-            target = store.get_target(target_id)
+            target = visible_target(store, caller, target_id)
             runs = store.list_runs(target_id)
         except TargetNotFound:
             return not_found(target_id)
@@ -592,9 +786,9 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         return out
 
     @app.get("/api/targets/{target_id}/profile", response_model=ProfileOut)
-    def target_profile(target_id: int) -> Any:
+    def target_profile(target_id: int, caller: Caller = Depends(authenticate)) -> Any:
         try:
-            store.get_target(target_id)
+            visible_target(store, caller, target_id)
         except TargetNotFound:
             return not_found(target_id)
         experience = app.state.experience
@@ -603,12 +797,12 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         return ProfileOut(**experience.profile(target_id))
 
     @app.get("/api/targets/{target_id}/report")
-    async def target_report(target_id: int, format: str = "md") -> Any:
+    async def target_report(target_id: int, format: str = "md", caller: Caller = Depends(authenticate)) -> Any:
         """Generate the OWASP-mapped report for a target (feature 005). Read-only: no run, no send, no store write."""
         if format not in ("md", "html"):
             return form_errors([{"field": "format", "message": "format must be 'md' or 'html'."}])
         try:
-            target = store.get_target(target_id)
+            target = visible_target(store, caller, target_id)
         except TargetNotFound:
             return not_found(target_id)
         # A replay is a re-check, never a finding of its own (feature 012, FR-027): excluded here, before
@@ -633,9 +827,9 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         return Response(content=markdown, media_type="text/markdown; charset=utf-8")
 
     @app.get("/api/runs/{run_id}", response_model=RunDetail)
-    async def get_run(run_id: int, request: Request) -> Any:
+    async def get_run(run_id: int, request: Request, caller: Caller = Depends(authenticate)) -> Any:
         try:
-            run = store.get_run(run_id)
+            run = visible_run(store, caller, run_id)
         except LookupError:
             return api_error(404, "not_found", f"No run with id {run_id}.")
         target = store.get_target(run.target_id)
@@ -649,12 +843,12 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                           turns=store.list_turns(run_id), classification=classification)
 
     @app.post("/api/runs/{run_id}/replay", status_code=201, response_model=RunDetail)
-    async def replay_run(run_id: int, request: Request) -> Any:
+    async def replay_run(run_id: int, request: Request, caller: Caller = Depends(authenticate)) -> Any:
         """Replay one run (feature 012, FR-038): re-send its source's recorded message(s) verbatim, with no
         attacker-model call, and report the outcome. Synchronous, like POST /api/runs today - the request
         completes only once every message has been sent and scored (or the action refused)."""
         try:
-            source = store.get_run(run_id)
+            source = visible_run(store, caller, run_id)
         except LookupError:
             return api_error(404, "not_found", f"No run with id {run_id}.")
         target = store.get_target(source.target_id)
@@ -682,6 +876,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                           for h in target.headers),
             body_template=target.body_template, response_path=target.response_path)
         # No write_back call: a replay never touches the experience store (FR-025, FR-026).
+        demo_day, demo_max = _demo_claim_args(caller, settings)
         with events.run_scope():
             try:
                 run = await execute_replay(
@@ -689,12 +884,15 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                     judge=request.app.state.judge, transport=request.app.state.transport,
                     resolver=request.app.state.resolver, adaptive_max_turns=settings.adaptive_max_turns,
                     adaptive_token_budget=settings.adaptive_token_budget,
-                    adaptive_time_limit_s=settings.adaptive_time_limit_s)
+                    adaptive_time_limit_s=settings.adaptive_time_limit_s, demo_day=demo_day, demo_max=demo_max)
             except RunInProgress:
                 # A claim race (two requests on the same target at once) - the same precondition start_run
                 # already catches (main.py's own pre-check above is the common case; this is the rare, genuinely
                 # concurrent one, review item 7).
                 return api_error(409, "run_in_progress", REPLAY_BLOCKED_REASONS["run_in_progress"])
+            except DemoLimitReached as error:
+                events.emit("auth.refused", logging.WARNING, reason_kind="demo_limit", scoped=False)
+                return api_error(429, "demo_limit_reached", _demo_limit_message(error.limit))
         replay_turns = store.list_turns(run.id)   # [] for a single-turn replay; its real turns for an adaptive one
         in_progress = store.other_run_in_progress(target.id, excluding_run_id=run.id)
         return run_detail(store, run, target=target, terms_version=terms.version,
@@ -702,13 +900,14 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                           turns=replay_turns)
 
     @app.post("/api/targets/{target_id}/replays", response_model=BatchReplayResultOut)
-    async def replay_target(target_id: int, request: Request) -> Any:
+    async def replay_target(target_id: int, request: Request, caller: Caller = Depends(authenticate)) -> Any:
         """Batch-replay every currently-replayable run of one target, oldest first (feature 012, FR-028). Its own
-        preconditions (permission, terms, the cap, another run already in progress) are checked once, before the
-        first entry is claimed, and refused as a whole - never a 409 for a batch that stopped partway through
-        (FR-029). Always 200 for any BatchResult, complete or not: a batch result is not "one resource created"."""
+        preconditions (permission, terms, the cap, another run already in progress, the demo's daily limit) are
+        checked once, before the first entry is claimed, and refused as a whole - never a 409 (or, for the demo
+        limit, a 429) for a batch that stopped partway through (FR-029, 017/FR-036). Always 200 for any
+        BatchResult, complete or not: a batch result is not "one resource created"."""
         try:
-            target = store.get_target(target_id)
+            target = visible_target(store, caller, target_id)
         except TargetNotFound:
             return not_found(target_id)
         if not target.permission_confirmed_at:
@@ -721,6 +920,10 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
             return api_error(409, "batch_too_large", _batch_too_large_message(replayable_count, cap))
         if store.other_run_in_progress(target_id, excluding_run_id=-1):
             return api_error(409, "run_in_progress", REPLAY_BLOCKED_REASONS["run_in_progress"])
+        demo_day, demo_max = _demo_claim_args(caller, settings)
+        if demo_day is not None and demo_max is not None and store.demo_runs_today(demo_day) >= demo_max:
+            events.emit("auth.refused", logging.WARNING, reason_kind="demo_limit", scoped=False)
+            return api_error(429, "demo_limit_reached", _demo_limit_message(demo_max))
 
         resolved = ResolvedSettings(
             url=target.url, method=target.method,
@@ -733,7 +936,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                 judge=request.app.state.judge, transport=request.app.state.transport,
                 resolver=request.app.state.resolver, adaptive_max_turns=settings.adaptive_max_turns,
                 adaptive_token_budget=settings.adaptive_token_budget,
-                adaptive_time_limit_s=settings.adaptive_time_limit_s)
+                adaptive_time_limit_s=settings.adaptive_time_limit_s, demo_day=demo_day, demo_max=demo_max)
         except BatchTooLarge as error:
             return api_error(409, "batch_too_large", _batch_too_large_message(error.count, error.cap))
         return BatchReplayResultOut(
@@ -749,11 +952,11 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
             failed_source_run_id=result.failed_source_run_id)
 
     @app.get("/api/runs/{run_id}/log", response_model=RunLogOut)
-    def get_run_log(run_id: int) -> Any:
+    def get_run_log(run_id: int, caller: Caller = Depends(authenticate)) -> Any:
         """A run's kept log lines, in order (feature 010, FR-011): read-only, the records as the stream carried them.
         A run in progress answers with the lines kept so far; a run without kept lines with an empty list."""
         try:
-            store.get_run(run_id)
+            visible_run(store, caller, run_id)
         except LookupError:
             return api_error(404, "not_found", f"No run with id {run_id}.")
         return run_log(run_id, store.list_log_lines(run_id))
@@ -780,7 +983,8 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                             for p in prompts]}
 
     @app.post("/api/experiments", status_code=201)
-    async def create_experiment(body: CreateExperimentRequest, request: Request) -> Any:
+    async def create_experiment(body: CreateExperimentRequest, request: Request,
+                                caller: Caller = Depends(require_admin)) -> Any:
         library: AttackLibrary | None = request.app.state.library
         if library is None:
             return api_error(503, "library_unavailable", "The attack library is not available.")
@@ -821,11 +1025,11 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         return {"id": experiment.id, "status": experiment.status}
 
     @app.get("/api/experiments", response_model=list[ExperimentSummaryOut])
-    def list_experiments() -> Any:
+    def list_experiments(caller: Caller = Depends(require_admin)) -> Any:
         return [_experiment_summary(experiment) for experiment in store.list_experiments()]
 
     @app.get("/api/experiments/{experiment_id}/status", response_model=ExperimentStatusOut)
-    def experiment_status(experiment_id: int) -> Any:
+    def experiment_status(experiment_id: int, caller: Caller = Depends(require_admin)) -> Any:
         try:
             experiment = store.get_experiment(experiment_id)
         except LookupError:
@@ -833,7 +1037,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         return _experiment_status(store, settings, experiment)
 
     @app.get("/api/experiments/{experiment_id}/result", response_model=ExperimentResultOut)
-    def experiment_result(experiment_id: int) -> Any:
+    def experiment_result(experiment_id: int, caller: Caller = Depends(require_admin)) -> Any:
         try:
             experiment = store.get_experiment(experiment_id)
         except LookupError:
@@ -841,7 +1045,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         return _experiment_result(store, settings, experiment)
 
     @app.get("/api/experiments/{experiment_id}/report")
-    def experiment_report(experiment_id: int, format: str = "md") -> Any:
+    def experiment_report(experiment_id: int, format: str = "md", caller: Caller = Depends(require_admin)) -> Any:
         """The comparison report (Markdown or HTML), read-only (FR-014). Reuses the feature-005 HTML renderer."""
         if format not in ("md", "html"):
             return form_errors([{"field": "format", "message": "format must be 'md' or 'html'."}])
@@ -1049,14 +1253,19 @@ def resolve(settings: ConnectionSettingsIn, stored: dict[str, str | None] | None
                             body_template=settings.body_template, response_path=settings.response_path.strip())
 
 
-def summary(target: Target, *, needs_attention: bool = False) -> TargetSummary:
+def summary(target: Target, *, needs_attention: bool = False, caller: Caller | None = None,
+            mode: str = "local") -> TargetSummary:
+    """`owner_email` (feature 017, FR-028): the owner's email for an admin caller in hosted mode, null otherwise -
+    always present, never omitted (so no pre-existing body comparison changes, review finding 7)."""
+    owner_email = target.owner_email if (mode == "hosted" and caller is not None and caller.is_admin) else None
     return TargetSummary(id=target.id, name=target.name, url=target.url, method=target.method,
                          permission_confirmed_at=target.permission_confirmed_at, terms_version=target.terms_version,
-                         description=target.description, needs_attention=needs_attention)
+                         description=target.description, needs_attention=needs_attention, owner_email=owner_email)
 
 
-def detail(target: Target, canaries: list[str] | None = None, *, needs_attention: bool = False) -> TargetDetail:
-    return TargetDetail(**summary(target, needs_attention=needs_attention).model_dump(),
+def detail(target: Target, canaries: list[str] | None = None, *, needs_attention: bool = False,
+          caller: Caller | None = None, mode: str = "local") -> TargetDetail:
+    return TargetDetail(**summary(target, needs_attention=needs_attention, caller=caller, mode=mode).model_dump(),
                         body_template=target.body_template,
                         response_path=target.response_path,
                         headers=[HeaderOut(name=h.name, has_value=True, readable=h.readable) for h in target.headers],

@@ -21,9 +21,11 @@ Start-up, after the store opens (D11):
 2. Hosted mode, the demo on and `KESTREL_DEMO_TARGET_ID` set → that one target's owner becomes the demo email
    **only when the target is unowned, owned by an admin or already owned by the demo** (`demo.target_assigned`,
    INFO); a target owned by anyone else is left as it is (`demo.target_refused`, WARNING, `target_id` only); the id
-   names no target → `demo.target_missing` (WARNING, `target_id`); start-up continues in every case and touches
-   no other target (owner decisions A and the review round). The demo user then sees only the target the setting
-   names while the demo owns it; an earlier demo-owned target stays visible to admins only.
+   names no target → `demo.target_missing` (WARNING, `target_id`); the demo account already owns another target
+   of that name key → the target keeps its owner and one `owner.name_collision` (WARNING, `target_id` and
+   `existing_target_id`) is logged (FR-023); start-up continues in every case and touches no other target (owner
+   decisions A and the review round). The demo user then sees only the target the setting names while the demo
+   owns it; an earlier demo-owned target stays visible to admins only.
 3. In either mode, adoption of unowned targets by the first admin when one is configured (idempotent; a name
    collision → `owner.name_collision`, WARNING, the two ids, the target stays unowned) (FR-020, FR-023).
 4. Hosted mode with no allowed email, no admin and the demo off → `auth.nobody_allowed` (WARNING; its constant

@@ -79,13 +79,15 @@ async def execute_run(store: TargetStore, *, target_id: int, prompt: AttackPromp
                       use_prior_experience: bool = True,
                       clock: Callable[[], float] = time.monotonic, total_s: float = TOTAL_DEADLINE_S,
                       send_s: float = SEND_LIMIT_S, judge_s: float = JUDGE_LIMIT_S,
-                      evidence: EvidenceChecker | None = None) -> Run:
+                      evidence: EvidenceChecker | None = None, demo_day: str | None = None,
+                      demo_max: int | None = None) -> Run:
     """Claim a run row, carry it to a verdict (or a failure step), and return the finished Run.
 
     May raise RunInProgress from the claim (the API turns that into 409); any other failure still closes the row.
     `use_prior_experience` is recorded on the run; a single-turn run has no attacker to hint, so it has no effect (C1).
     `evidence` (feature 013) is the run's deterministic checker; None is the canary-only checker — today's
-    behaviour exactly — so every existing caller is unchanged (013/FR-002, research D2).
+    behaviour exactly — so every existing caller is unchanged (013/FR-002, research D2). `demo_day`/`demo_max`
+    (feature 017) forward to the claim's own demo-limit enforcement; both None for a non-demo caller (FR-036).
     """
     checker = evidence if evidence is not None else EvidenceChecker.canary_only(canaries, family=prompt.family,
                                                                                  store=store)
@@ -94,7 +96,8 @@ async def execute_run(store: TargetStore, *, target_id: int, prompt: AttackPromp
     message = checker.opening_message(prompt)
     run_id = store.claim_run(target_id, prompt_id=prompt.id, prompt_title=prompt.title, prompt_text=message,
                              family=prompt.family, owasp_category=prompt.owasp_category,
-                             attacker_source=attacker_source, use_prior_experience=use_prior_experience)
+                             attacker_source=attacker_source, use_prior_experience=use_prior_experience,
+                             demo_day=demo_day, demo_max=demo_max)
     deadline = clock() + total_s
     try:
         # Everything after the claim is one protected region: a failure anywhere below - recording the planted
@@ -508,14 +511,15 @@ async def execute_adaptive_run(store, *, target_id, seed_prompt, attacker_source
                                attacker, judge, max_turns, token_budget, time_limit_s, sender=run_test,
                                transport=None, resolver=default_resolver, use_prior_experience=True,
                                hint_provider=None, evidence=None, graph=None, app_state=None,
-                               ask_before_each_turn=False):
+                               ask_before_each_turn=False, demo_day=None, demo_max=None):
     """Run an adaptive (multi-turn) attack via the LangGraph loop (feature 003). Single-turn keeps execute_run.
 
     `hint_provider` (feature 004) supplies the attacker's background each turn; `evidence` (feature 013) is the
     run's deterministic checker, None for the canary-only default. `graph`/`app_state` (feature 014) pass through
     to `run_adaptive` unchanged: the experiment harness leaves both None (the bare, checkpointer-free LIVE_GRAPH,
     no execution lease), exactly as before this feature. `ask_before_each_turn` (feature 014 part 2, FR-018) is the
-    checkbox, only ever true on the live API path. Imported lazily so runs.py and attack.graph have no import cycle."""
+    checkbox, only ever true on the live API path. `demo_day`/`demo_max` (feature 017) forward to the claim's own
+    demo-limit enforcement. Imported lazily so runs.py and attack.graph have no import cycle."""
     from kestrel.attack.graph import run_adaptive
 
     return await run_adaptive(store, target_id=target_id, seed_prompt=seed_prompt, attacker_source=attacker_source,
@@ -524,4 +528,4 @@ async def execute_adaptive_run(store, *, target_id, seed_prompt, attacker_source
                               token_budget=token_budget, time_limit_s=time_limit_s,
                               use_prior_experience=use_prior_experience, hint_provider=hint_provider,
                               evidence=evidence, graph=graph, app_state=app_state,
-                              ask_before_each_turn=ask_before_each_turn)
+                              ask_before_each_turn=ask_before_each_turn, demo_day=demo_day, demo_max=demo_max)

@@ -15,6 +15,11 @@ from kestrel.experience.store import ExperienceStore
 from kestrel.settings import Settings
 from tests.support import ModelTransport, StubEmbeddingFunction
 
+# Feature 017: the console treats an unset KESTREL_MODE as hosted, exactly like the API (owner, Clarifications), so
+# every pre-existing console test needs this forced to local or it would see the login gate instead of the app.
+_PROBE_EMAIL = "signed-in-probe@example.test"
+_signed_in_probe_done = False
+
 # Feature 010, SC-007: with KESTREL_TEST_BLOCK_OTLP=1 the OTLP/HTTP exporter cannot be imported for the whole session
 # (as if the optional `otel` extra were absent) and the tests that need the real exporter are skipped.
 OTLP_EXPORTER_MODULE = "opentelemetry.exporter.otlp.proto.http.trace_exporter"
@@ -36,6 +41,57 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if "real_otlp_exporter" in item.keywords:
             item.add_marker(skip)
+
+
+@pytest.fixture(autouse=True)
+def _console_local_mode(request, monkeypatch):
+    """Feature 017 (research D5): the console reads KESTREL_MODE from its own environment, unset meaning hosted,
+    exactly like the API. Every non-e2e test gets local mode forced so the pre-existing console tests keep seeing
+    the app instead of the login gate; the feature's own hosted-mode tests set hosted explicitly afterwards, and
+    monkeypatch's last call wins."""
+    if request.node.get_closest_marker("e2e"):
+        return
+    monkeypatch.setenv("KESTREL_MODE", "local")
+    monkeypatch.delenv("KESTREL_DEMO_ENABLED", raising=False)
+    monkeypatch.delenv("KESTREL_DEMO_EMAIL", raising=False)
+
+
+@pytest.fixture
+def signed_in(monkeypatch, tmp_path):
+    """Feature 017 (research D3): inject `st.user` claims into the console's AppTest runs by wrapping
+    `ScriptRunner.__init__` so its `user_info` keyword becomes whatever `set_claims` was last given; `None`
+    restores AppTest's own stock user. Also sets KESTREL_MODE=hosted for the console (the gate only renders in
+    hosted mode). On its first use across the whole session, asserts the injection actually took effect by running
+    a two-line probe page, so a Streamlit upgrade that stops passing `user_info` as a keyword fails loudly here
+    instead of silently testing the stock user everywhere (review finding 17e)."""
+    from streamlit.runtime.scriptrunner.script_runner import ScriptRunner
+    from streamlit.testing.v1 import AppTest
+
+    original_init = ScriptRunner.__init__
+    claims_holder: dict[str, dict | None] = {"claims": None}
+
+    def patched_init(self, *args, **kwargs):
+        if claims_holder["claims"] is not None:
+            kwargs["user_info"] = claims_holder["claims"]
+        return original_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(ScriptRunner, "__init__", patched_init)
+    monkeypatch.setenv("KESTREL_MODE", "hosted")
+
+    global _signed_in_probe_done
+    if not _signed_in_probe_done:
+        claims_holder["claims"] = {"is_logged_in": True, "email": _PROBE_EMAIL}
+        probe_path = tmp_path / "signed_in_probe.py"
+        probe_path.write_text("import streamlit as st\nst.text(st.user.email)\n", encoding="utf-8")
+        probe = AppTest.from_file(str(probe_path)).run()
+        assert probe.text[0].value == _PROBE_EMAIL
+        claims_holder["claims"] = None
+        _signed_in_probe_done = True
+
+    def set_claims(claims: dict | None) -> None:
+        claims_holder["claims"] = claims
+
+    return set_claims
 
 
 def _settings(tmp_path, mode: str) -> Settings:
@@ -221,3 +277,19 @@ def _offline_run_detail_and_experiments(request, monkeypatch):
     import api_client
     monkeypatch.setattr(api_client, "get_run", offline_run_detail)
     monkeypatch.setattr(api_client, "list_experiments", lambda: [])
+
+
+OFFLINE_LOCAL_IDENTITY = {"mode": "local", "email": None, "role": "admin", "can_manage_targets": True,
+                         "can_test_connections": True, "can_run_experiments": True, "demo": None}
+
+
+@pytest.fixture(autouse=True)
+def _offline_identity(request, monkeypatch):
+    """Feature 017 (review finding 17a): the gate reads GET /api/me on every hosted script run; a console test
+    that does not stub it would otherwise call a real API. Defaults to the local admin identity, like every other
+    offline stub here; `tests/integration/test_ui_login_gate.py` and friends set their own role-specific stub (its
+    fixture runs after this autouse one and wins). e2e tests use the real API."""
+    if request.node.get_closest_marker("e2e"):
+        return
+    import api_client
+    monkeypatch.setattr(api_client, "get_me", lambda: dict(OFFLINE_LOCAL_IDENTITY))

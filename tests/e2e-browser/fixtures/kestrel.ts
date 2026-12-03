@@ -199,6 +199,8 @@ export interface CreateTargetOptions {
   canaries?: string[];
   permission?: boolean;
   headers?: Array<{ name: string; value: string }>;
+  /** Override the stub's own URL, so two targets in one test can have distinct endpoints. */
+  url?: string;
 }
 
 /** The label Streamlit renders for a run in "Open a run": started_at to the second, then the prompt title. */
@@ -230,7 +232,7 @@ export class KestrelApi {
     const config = await this.config();
     const formId = randomUUID();
     const settings = {
-      url: stub.url,
+      url: options.url ?? stub.url,
       method: 'POST',
       headers: options.headers ?? [],
       body_template: '{"message": "{{prompt}}"}',
@@ -376,10 +378,14 @@ export class KestrelApi {
     return ((await response.json()) as { prompts: AttackPrompt[] }).prompts;
   }
 
-  async findTargetByName(name: string): Promise<TargetDetail | undefined> {
+  async listTargets(): Promise<TargetDetail[]> {
     const response = await this.request.get(`${API_URL}/api/targets`);
     expect(response.ok(), `GET /api/targets returned ${response.status()}`).toBe(true);
-    const targets = (await response.json()) as TargetDetail[];
+    return (await response.json()) as TargetDetail[];
+  }
+
+  async findTargetByName(name: string): Promise<TargetDetail | undefined> {
+    const targets = await this.listTargets();
     return targets.find((target) => target.name === name);
   }
 

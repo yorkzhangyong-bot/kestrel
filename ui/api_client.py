@@ -22,10 +22,25 @@ def base_url() -> str:
     return os.environ.get("KESTREL_API_URL", DEFAULT_API_URL).rstrip("/")
 
 
+def _session_email() -> str | None:
+    """The signed-in email the gate stored (feature 017, D6), read through a lazy import so a plain unit test
+    (no Streamlit script running) can call this - and every other function here - without a ScriptRunContext.
+    Outside one, `st.session_state.get(...)` returns None and logs one warning (research D3 fact 6)."""
+    import streamlit as st
+    return st.session_state.get("user_email")
+
+
 def _headers() -> dict[str, str]:
-    """Send the hosted-mode API token when one is configured; in local mode the API ignores it."""
+    """Send the hosted-mode API token when one is configured (local mode ignores it), and the signed-in user's
+    email when the gate has set one (feature 017, FR-002); the browser never sees either."""
+    headers = {}
     token = os.environ.get("KESTREL_API_TOKEN", "").strip()
-    return {"X-Kestrel-Token": token} if token else {}
+    if token:
+        headers["X-Kestrel-Token"] = token
+    email = _session_email()
+    if email:
+        headers["X-Kestrel-User"] = email
+    return headers
 
 
 def _request(method: str, path: str, *, json: Any = None, params: Any = None, timeout: float = 10.0) -> Any:
@@ -46,6 +61,11 @@ def _request(method: str, path: str, *, json: Any = None, params: Any = None, ti
 
 def get_config() -> dict[str, Any]:
     return _request("GET", "/api/config")
+
+
+def get_me() -> dict[str, Any]:
+    """The identity endpoint (feature 017, D13): read on every hosted script run."""
+    return _request("GET", "/api/me")
 
 
 def test_connection(payload: dict[str, Any]) -> dict[str, Any]:

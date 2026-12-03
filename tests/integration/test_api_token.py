@@ -31,8 +31,10 @@ def test_hosted_mode_rejects_a_wrong_token(make_client, settings):
     assert make_client(_hosted(settings)).get("/api/config", headers={"X-Kestrel-Token": "wrong"}).status_code == 401
 
 
-def test_hosted_mode_accepts_the_right_token(make_client, settings):
-    response = make_client(_hosted(settings)).get("/api/config", headers={"X-Kestrel-Token": TOKEN})
+def test_hosted_mode_accepts_the_right_token(make_client, settings):  # 017/FR-044: gains an allowed identity
+    allowed = dataclasses.replace(_hosted(settings), allowed_emails=frozenset({"alice@example.test"}))
+    response = make_client(allowed).get("/api/config", headers={"X-Kestrel-Token": TOKEN,
+                                                                 "X-Kestrel-User": "alice@example.test"})
     assert response.status_code == 200
 
 

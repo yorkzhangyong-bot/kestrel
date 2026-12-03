@@ -12,6 +12,7 @@ dist/
 
 # Local secrets
 .env
+.streamlit/secrets.toml
 
 # QA pipeline artifacts (coverage, mutation, logs)
 .coverage

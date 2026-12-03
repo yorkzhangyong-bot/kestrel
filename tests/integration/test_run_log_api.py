@@ -57,10 +57,13 @@ def test_an_unknown_run_is_404(make_client, settings, model_transport):  # FR-01
 
 def test_hosted_mode_needs_the_token(make_client, hosted_settings, model_transport):  # FR-011
     import dataclasses
-    api = make_client(dataclasses.replace(hosted_settings, api_token="t0ken-for-tests"),
+    # 017/FR-044: gains an allowed identity; the 404 with the token stays, now reached as an allowed identity.
+    api = make_client(dataclasses.replace(hosted_settings, api_token="t0ken-for-tests",
+                                          allowed_emails=frozenset({"alice@example.test"})),
                       transport=model_transport.transport, library=fixture_library())
     assert api.get("/api/runs/1/log").status_code == 401
-    assert api.get("/api/runs/1/log", headers={"X-Kestrel-Token": "t0ken-for-tests"}).status_code == 404
+    assert api.get("/api/runs/1/log", headers={"X-Kestrel-Token": "t0ken-for-tests",
+                                               "X-Kestrel-User": "alice@example.test"}).status_code == 404
 
 
 def test_no_served_line_carries_a_known_string(make_client, settings, model_transport):  # FR-009, SC-002

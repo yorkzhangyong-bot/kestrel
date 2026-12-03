@@ -12,6 +12,7 @@ import screen
 page_icon = str(screen.LOGO) if screen.LOGO.exists() else ":material/radar:"
 st.set_page_config(page_title="Kestrel", page_icon=page_icon, layout="wide")
 screen.inject_css()
+screen.run_gate()   # feature 017: the login/no-access/configuration-error pages, or through to the app below
 bootstrapped = screen.bootstrap()
 if bootstrapped is None:
     st.stop()   # the configuration error is already shown; nothing else renders

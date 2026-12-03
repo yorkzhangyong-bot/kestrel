@@ -495,8 +495,9 @@ occurrences of the test emails.
   (`KESTREL_DEMO_EMAIL`) — besides the API address and token it reads today.
 - **Sign-in**: the OpenID Connect flow the console runs through the provider configured in the auth section of its
   secrets file; it yields the signed-in user's claims (email, `email_verified`, name, …).
-- **Identity**: the signed-in user's email, trimmed and lower-cased. The console sends it in the `X-Kestrel-User`
-  header; the API normalises it the same way before any comparison.
+- **Identity**: the signed-in user's email, trimmed and lower-cased. The console sends the signed-in email,
+  trimmed, as the provider gave it in the `X-Kestrel-User` header; the API normalises it (trims and lower-cases)
+  before any comparison, so the header may carry capitals and the identity never does.
 - **Allow-list / admin list**: the normalised entries of `KESTREL_ALLOWED_EMAILS` and `KESTREL_ADMIN_EMAILS`.
 - **Allowed user**: an identity on the allow-list, an admin, or the demo user while the demo is on (the demo email
   is never allowed while the demo is off, whatever the allow-list says).

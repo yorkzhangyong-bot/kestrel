@@ -10,10 +10,10 @@ FEATURE = "016"
 UI_DIR = Path(__file__).resolve().parents[2] / "ui"
 # The four HTML sites of contracts/safety.md: the static CSS block, the status bar, the heat map and the badge.
 HTML_SITES = {"inject_css", "status_bar", "heat_map", "badge"}
-API_FUNCTIONS = {"get_config", "test_connection", "list_targets", "save_target", "get_target", "update_target",
-                 "delete_target", "attack_families", "attack_prompts", "run_attack", "resume_run", "decide_run",
-                 "stop_run", "list_runs", "get_run", "replay_run", "get_run_log", "get_profile", "get_report",
-                 "create_experiment", "list_experiments", "experiment_status", "experiment_result",
+API_FUNCTIONS = {"get_config", "get_me", "test_connection", "list_targets", "save_target", "get_target",
+                 "update_target", "delete_target", "attack_families", "attack_prompts", "run_attack", "resume_run",
+                 "decide_run", "stop_run", "list_runs", "get_run", "replay_run", "get_run_log", "get_profile",
+                 "get_report", "create_experiment", "list_experiments", "experiment_status", "experiment_result",
                  "experiment_report"}
 API_ALLOWED = API_FUNCTIONS | {"ApiError", "base_url"}
 
@@ -154,3 +154,21 @@ def test_the_api_client_defines_exactly_the_allow_list():  # FR-056
         elif isinstance(node, ast.Assign):
             public.update(t.id for t in node.targets if isinstance(t, ast.Name) and not t.id.startswith("_"))
     assert public == API_ALLOWED | {"DEFAULT_API_URL"}
+
+
+# The console's gate state (feature 017, FR-052): none of these three session keys is ever a widget key, so no
+# client can set them through a widget. 017/FR-052.
+GATE_SESSION_KEYS = {"demo_session", "user_email", "identity"}
+
+
+def test_no_widget_key_is_a_gate_session_key():  # 017/FR-052
+    offenders = []
+    for path, tree in trees():
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            for keyword in node.keywords:
+                if keyword.arg == "key" and isinstance(keyword.value, ast.Constant) \
+                        and keyword.value.value in GATE_SESSION_KEYS:
+                    offenders.append(f"{path.name}:{node.lineno}")
+    assert offenders == []

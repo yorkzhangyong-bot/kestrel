@@ -39,7 +39,7 @@ that change are exactly the ones FR-044 names (T009, T014, T016); nothing "passe
 
 ## Phase 1: Setup
 
-- [ ] T001 [P] Write `tests/unit/test_login_hygiene.py` (`FEATURE = "017"`): (a) `pyproject.toml` parsed with
+- [x] T001 [P] Write `tests/unit/test_login_hygiene.py` (`FEATURE = "017"`): (a) `pyproject.toml` parsed with
       `tomllib` declares a dependency whose name is `authlib` with a lower bound of at least `1.3.2` (the pin
       itself is the release current at lock time, plan.md) (017/FR-015); (b) the path `.streamlit/secrets.toml` is
       ignored by git (`git check-ignore -q .streamlit/secrets.toml` exits 0, run with `subprocess` from the
@@ -50,12 +50,12 @@ that change are exactly the ones FR-044 names (T009, T014, T016); nothing "passe
       every string value contains `<` and `>` (a placeholder), none longer than 80 characters (017/FR-013); (d) no
       file under `ui/` or `src/` contains, case-insensitively, the substrings `auth0` or `okta` or
       `accounts.google` (017/FR-012, 017/SC-006). (a)–(c) fail before T002.
-- [ ] T002 Add `"authlib>=<the release current at lock time>"` (at least 1.3.2) to `[project] dependencies` in
+- [x] T002 Add `"authlib>=<the release current at lock time>"` (at least 1.3.2) to `[project] dependencies` in
       `pyproject.toml` with the comment *Authlib is the OpenID Connect client Streamlit's `st.login` requires
       (feature 017); no provider-specific SDK.*; run `uv lock`; add `.streamlit/secrets.toml` to `.gitignore`
       under "Local secrets"; create `.streamlit/secrets.example.toml` with the `[auth]` keys of
       contracts/settings.md and `<placeholder>` values (017/FR-013, 017/FR-015). T001 passes.
-- [ ] T003 [P] Add to `tests/conftest.py`: (a) an autouse fixture `_console_local_mode` that, for every test
+- [x] T003 [P] Add to `tests/conftest.py`: (a) an autouse fixture `_console_local_mode` that, for every test
       without the `e2e` marker, sets `KESTREL_MODE=local` through `monkeypatch.setenv` and deletes
       `KESTREL_DEMO_ENABLED` and `KESTREL_DEMO_EMAIL` (research D5); (b) a `signed_in` fixture returning a
       function `set_claims(claims: dict | None)` that wraps
@@ -74,7 +74,7 @@ that change are exactly the ones FR-044 names (T009, T014, T016); nothing "passe
 **⚠️ Blocks every user story**: the settings, the schema, the events, the identity dependency with the role gates
 and the identity endpoint, the console's identity header.
 
-- [ ] T004 [P] Write `tests/unit/test_settings_identity.py` (`FEATURE = "017"`): `normalise_email` strips and
+- [x] T004 [P] Write `tests/unit/test_settings_identity.py` (`FEATURE = "017"`): `normalise_email` strips and
       lower-cases; `KESTREL_ALLOWED_EMAILS=" Alice@Example.TEST ,, bob@example.test "` →
       `allowed_emails == frozenset({"alice@example.test", "bob@example.test"})`; `KESTREL_ADMIN_EMAILS` keeps
       order (`admin_emails[0]`); an entry without `@` raises `SettingsError`; defaults are empty and
@@ -85,11 +85,11 @@ and the identity endpoint, the console's identity header.
       for an admin, `"demo"` for the demo email while the demo is on (even when also allow-listed), `"user"` for
       an allow-listed email, `None` otherwise, and **`None` for the demo email while the demo is off even when
       it is on the allow-list** (017/FR-006, 017/FR-007, 017/FR-031).
-- [ ] T005 Implement the settings in `src/kestrel/settings.py` per data-model.md: the six fields with defaults,
+- [x] T005 Implement the settings in `src/kestrel/settings.py` per data-model.md: the six fields with defaults,
       `normalise_email`, the list parser, the demo parsing and the three refusals, `Settings.role_for` with the
       demo-email rule of FR-007 (017/FR-006, 017/FR-007, 017/FR-031, research D7, D12, D23). T004 passes;
       `tests/unit/test_settings*.py` all pass.
-- [ ] T006 [P] Write `tests/unit/test_store_migration_v13.py` (`FEATURE = "017"`), the
+- [x] T006 [P] Write `tests/unit/test_store_migration_v13.py` (`FEATURE = "017"`), the
       `test_store_migration_v12.py` convention, over **two** version-12 databases: (i) the convention's
       hand-written schema (v12's hand-written v11 schema plus the five checkpoint columns, the two checkpoint
       tables and `uq_run_turns_position`, kept verbatim) and (ii) one built by executing, verbatim, the statements
@@ -111,11 +111,13 @@ and the identity endpoint, the console's identity header.
       the highest-numbered one gets a new id, never the deleted one (review finding 20); two targets of different
       owners may share a `name_key` while the same owner's duplicate raises `NameTaken` (017/FR-021,
       017/FR-023, 017/SC-009).
-- [ ] T007 [P] Write `tests/unit/test_store_owners.py` (`FEATURE = "017"`): `create_target(owner_email=...)`
+- [x] T007 [P] Write `tests/unit/test_store_owners.py` (`FEATURE = "017"`): `create_target(owner_email=...)`
       stores the owner and `create_target()` stores NULL; `update_target` keeps the owner;
-      `assign_demo_target(id, demo_email, admins=(...))` returns `"assigned"` for an unowned, an admin-owned and
-      an already demo-owned target (and sets the owner), `"refused"` for a target owned by another email (the
-      owner unchanged), `"missing"` for an unknown id, and is idempotent; `adopt_unowned(email)` returns
+      `assign_demo_target(id, demo_email, admins=(...))` returns a `DemoAssignment` whose `outcome` is
+      `"assigned"` for an unowned, an admin-owned and an already demo-owned target (and sets the owner),
+      `"refused"` for a target owned by another email (the owner unchanged), `"missing"` for an unknown id, and
+      `"collision"` with `existing_target_id` when the demo account already owns another target of that name key
+      (the owner unchanged; analysis finding I1), and is idempotent; `adopt_unowned(email)` returns
       `AdoptionResult(adopted, skipped)` — the count of adopted targets and the `(target_id, existing_target_id)`
       pairs it skipped because the new owner already uses that name — is idempotent and leaves owned targets
       alone (review finding 17c); `claim_run(..., demo_day="2026-12-02", demo_max=1)` on a target increments
@@ -125,7 +127,7 @@ and the identity endpoint, the console's identity header.
       touches the counter; with `unique_names_everywhere=True` a second "shop bot" of a different owner (or of no
       owner) raises `NameTaken` before any write, while without it the per-owner rule applies (research D29)
       (017/FR-020, 017/FR-023, 017/FR-033, 017/FR-036).
-- [ ] T008 Implement schema version 13 in `src/kestrel/store.py` per data-model.md and research D9–D11, D29, D30:
+- [x] T008 Implement schema version 13 in `src/kestrel/store.py` per data-model.md and research D9–D11, D29, D30:
       `SCHEMA_VERSION = "13"`, `TARGETS_COLUMNS_SQL` shared by the schema script and the rebuild with `id INTEGER
       PRIMARY KEY AUTOINCREMENT` and `owner_email`, no index in the schema script, `demo_run_counts` in the
       schema script, the `ALTER` for an old database, `_rebuild_targets_for_owners` (the v9/v10 procedure:
@@ -133,13 +135,14 @@ and the identity endpoint, the console's identity header.
       rename, `sqlite_sequence` set to the highest copied id in the same transaction, `foreign_key_check` empty,
       `commit()`, foreign keys on; guarded by the automatic unique index's presence), then `CREATE UNIQUE INDEX IF
       NOT EXISTS uq_targets_owner_name ...` as `_migrate`'s own `execute()`, `TargetStore(..., first_admin=None,
-      unique_names_everywhere=False)` adopting in the migration, the methods `assign_demo_target`,
+      unique_names_everywhere=False)` adopting in the migration, the methods `assign_demo_target ->
+      DemoAssignment` (the four outcomes of data-model.md, `collision` included),
       `adopt_unowned -> AdoptionResult`, `demo_runs_today`, `claim_run(demo_day=, demo_max=)` with the
       conditional upsert in the same transaction and `DemoLimitReached` when no row changed, `create_target(
       owner_email=)`, the global name check of `unique_names_everywhere`, `Target.owner_email`, and `NameTaken`
       detection on `uq_targets_owner_name` or `name_key` (017/FR-020, 017/FR-021, 017/FR-023, 017/FR-033,
       017/FR-036). T006 and T007 pass.
-- [ ] T009 Bump the version pins in the pre-existing tests that assert the current schema version as a literal:
+- [x] T009 Bump the version pins in the pre-existing tests that assert the current schema version as a literal:
       search the whole test tree recursively (`grep -rn '"12"' tests/`, every file, not only
       `tests/unit/test_store_migration*.py`) and change `"12"` → `"13"` in each pin —
       `tests/unit/test_store_migration_v5.py`, `v6`, `v8`, `v9`, `v10`, `v11`, `v12` and
@@ -147,19 +150,19 @@ and the identity endpoint, the console's identity header.
       `tests/unit/test_prompt_registry.py`'s `is_valid_version("12")` is a prompt version, not a pin, and stays
       (017/FR-044, review finding 17b). The whole `tests/unit/test_store*.py` set and
       `tests/integration/test_provenance_migration.py` pass.
-- [ ] T010 [P] Write `tests/unit/test_events_identity.py` (`FEATURE = "017"`): the catalogue carries
+- [x] T010 [P] Write `tests/unit/test_events_identity.py` (`FEATURE = "017"`): the catalogue carries
       `auth.refused` with exactly `("reason_kind",)`, `auth.nobody_allowed` with `()`, `demo.target_assigned`,
       `demo.target_refused` and `demo.target_missing` with `("target_id",)`, `owner.name_collision` with
       `("target_id", "existing_target_id")`; `events.emit("auth.refused", reason_kind="not_owner", scoped=False)`
       renders one JSON line (the `json_log` fixture) with that field and no `run_id`; an `email` field passed to
       any of them is dropped with a `log.unknown_field` warning; `replay.batch.end`'s field list is unchanged
       (017/FR-040, 017/FR-041). Fails before T011.
-- [ ] T011 Add the six catalogue entries to `src/kestrel/events.py` (research D17), the six rows and the
+- [x] T011 Add the six catalogue entries to `src/kestrel/events.py` (research D17), the six rows and the
       `replay.batch.end` `stop_reason` value `demo_limit_reached` to
       `specs/010-structured-logging/contracts/log-records.md`'s table, and the value to the batch result's stop
       reasons in `specs/012-regression-replay/contracts/api.md` (both under the pull request's `spec-change:`
       note) (017/FR-041). T010 passes; `tests/unit/test_events.py` still passes (no deny-listed name).
-- [ ] T012 [P] Write `tests/integration/test_api_identity.py` (`FEATURE = "017"`) over `make_client` with hosted
+- [x] T012 [P] Write `tests/integration/test_api_identity.py` (`FEATURE = "017"`) over `make_client` with hosted
       settings (`TOKEN`, `allowed_emails`, `admin_emails`, demo on/off per test): (a) local mode: every request
       without any header works as today, `GET /api/me` answers the local-admin body of data-model.md, and `GET
       /docs`, `/redoc`, `/openapi.json`, `/docs/oauth2-redirect` answer 200 (017/FR-001, 017/FR-005); (b) hosted,
@@ -185,7 +188,7 @@ and the identity endpoint, the console's identity header.
       `app.routes` whose path is not one of those four appears in contracts/endpoints.md's table (parse the
       table's first column) (017/FR-001); (j) every refusal in (c), (d), (g) and (h) emits one `auth.refused`
       line with the right `reason_kind` and no email in the stream (017/FR-041). Fails before T013.
-- [ ] T013 Implement identity resolution in `src/kestrel/api/main.py` per research D7, D15 and D26 and
+- [x] T013 Implement identity resolution in `src/kestrel/api/main.py` per research D7, D15 and D26 and
       contracts/endpoints.md: `Caller`, `authenticate` replacing `require_token` as the app-level dependency
       (token, then identity — exactly one header, normalised — then role; `request.state.caller`; local mode →
       `Caller(None, "admin")`), the `_Unauthorized`/`_Forbidden` handlers with the contract's codes and messages,
@@ -197,7 +200,7 @@ and the identity endpoint, the console's identity header.
       target id when it exists and the demo owns it) (017/FR-001, 017/FR-003, 017/FR-004, 017/FR-005, 017/FR-007,
       017/FR-008, 017/FR-010, 017/FR-030, 017/FR-034). T012 passes. The four pre-existing hosted-mode tests of
       T014 fail at this point by design (owner decision B), until T014 edits them.
-- [ ] T014 Edit exactly the four pre-existing hosted-mode tests FR-044 names so each gains an allowed identity and
+- [x] T014 Edit exactly the four pre-existing hosted-mode tests FR-044 names so each gains an allowed identity and
       keeps every assertion (review finding 1): `tests/integration/test_api_token.py::test_hosted_mode_accepts_the_right_token`
       (the `_hosted` helper's settings gain `allowed_emails=frozenset({"alice@example.test"})`; the request
       gains `"X-Kestrel-User": "alice@example.test"`; the 200 assertion stays; the file's other tests stay as they
@@ -210,13 +213,13 @@ and the identity endpoint, the console's identity header.
       stays, now reached as an allowed identity). No other pre-existing test changes for the identity rule
       (017/FR-044, 017/SC-004). `tests/integration/test_api_token.py`, `test_api_base.py`,
       `test_api_connection_tests.py` and `test_run_log_api.py` pass.
-- [ ] T015 [P] Write `tests/unit/test_api_client_identity.py` (`FEATURE = "017"`): with `KESTREL_API_TOKEN` set
+- [x] T015 [P] Write `tests/unit/test_api_client_identity.py` (`FEATURE = "017"`): with `KESTREL_API_TOKEN` set
       and `st.session_state["user_email"]` unset, `api_client._headers()` carries only `X-Kestrel-Token`; with
       the key set (through a `ScriptRunContext`-free call the fixture arranges by monkeypatching
       `api_client._session_email` to return the value — the seam T016 adds), it carries `X-Kestrel-User` with
       that exact value; `api_client.get_me()` requests `GET /api/me` with both headers (an `httpx.MockTransport`
       like `tests/unit/test_api_client_run_log.py`) (017/FR-002). Fails before T016.
-- [ ] T016 Add `get_me()` and the identity header to `ui/api_client.py`: `_session_email()` reads
+- [x] T016 Add `get_me()` and the identity header to `ui/api_client.py`: `_session_email()` reads
       `st.session_state.get("user_email")` through a lazy `import streamlit` (returns `None` outside a context,
       research D3 fact 6); `_headers()` adds `X-Kestrel-User` when it is non-empty (017/FR-002). Add to
       `tests/conftest.py` the autouse offline stub `api_client.get_me` returning the local-admin identity of
@@ -239,7 +242,7 @@ run.
 **Independent Test**: `tests/integration/test_ui_login_gate.py` drives every sign-in state with injected claims
 and a stubbed identity endpoint; no provider, no API.
 
-- [ ] T017 [US1] Write `tests/integration/test_ui_login_gate.py` (`FEATURE = "017"`), each test running
+- [x] T017 [US1] Write `tests/integration/test_ui_login_gate.py` (`FEATURE = "017"`), each test running
       `AppTest.from_file("ui/app.py")` with the `signed_in` fixture, every element count scoped to `at.main`:
       (a) hosted, no claims → `at.main` holds exactly one `image`, one `title`, one `caption`, one `button` with
       key `sign_in_button` and no other widget; `at.sidebar` has no children; no `api_client` function was called
@@ -268,7 +271,7 @@ and a stubbed identity endpoint; no provider, no API.
       both runs, and no dataframe, status bar or run view renders any more (017/FR-019); (k) hosted, `get_me`
       answering a body with `"mode": "local"` → one `st.error` (the configuration error) and nothing else in
       `at.main` (017/FR-052). Fails before T018.
-- [ ] T018 [US1] Implement the gate in `ui/screen.py` and `ui/app.py` per research D4 and contracts/console.md:
+- [x] T018 [US1] Implement the gate in `ui/screen.py` and `ui/app.py` per research D4 and contracts/console.md:
       `login_required()`, `demo_enabled()`, `signed_in()`, `usable_email()` (the email claim, plain ASCII,
       `email_verified` absent, `True` or the string `"true"` in any case), `render_login_page()` (the centred
       card: logo, title, tagline, `sign_in_button`, `demo_button` when the demo is on; `st.login()` wrapped to
@@ -295,7 +298,7 @@ start-up adoption runs in both modes.
 **Independent Test**: `tests/integration/test_api_owner_checks.py` walks contracts/endpoints.md for user B
 against user A's ids; `tests/integration/test_api_startup_owners.py` drives adoption through `create_app`.
 
-- [ ] T019 [US2] Write `tests/integration/test_api_owner_checks.py` (`FEATURE = "017"`) with a module helper
+- [x] T019 [US2] Write `tests/integration/test_api_owner_checks.py` (`FEATURE = "017"`) with a module helper
       `headers(email)` and three identities (A, B, an admin) over one hosted app: A saves a target (the
       `Recorder` transport pattern of `tests/integration/test_api_manage.py`) and runs a single-turn attack
       (an offline stub judge); then, for every owner-scoped row of the contract table — `GET/PUT/DELETE
@@ -314,7 +317,7 @@ against user A's ids; `tests/integration/test_api_startup_owners.py` drives adop
       "Shop bot" after A did → 201, and A's second "shop bot" → 409 `name_taken` (017/FR-023); an unowned target
       (owner cleared in the store) → the not-found answer for A and B and 200 for the admin (017/FR-021). Fails
       before T020.
-- [ ] T020 [US2] Implement the owner checks in `src/kestrel/api/main.py` per research D8, D14 and D29 and
+- [x] T020 [US2] Implement the owner checks in `src/kestrel/api/main.py` per research D8, D14 and D29 and
       contracts/endpoints.md: `visible_target` / `visible_run` raising the existing not-found paths, called first
       in every owner-scoped handler after the role gates (before the permission, terms, in-progress, cap,
       replayability, lease, pause and limit checks); `GET /api/targets` filtered to the caller's visible targets;
@@ -324,7 +327,7 @@ against user A's ids; `tests/integration/test_api_startup_owners.py` drives adop
       the caller and the mode); the `auth.refused` `not_owner` line (017/FR-020, 017/FR-022, 017/FR-023,
       017/FR-024, 017/FR-025, 017/FR-027, 017/FR-028). T019 passes; every pre-existing
       `tests/integration/test_api_*.py` passes (local mode, the T014 four included).
-- [ ] T021 [US2] Write `tests/integration/test_api_startup_owners.py` (`FEATURE = "017"`) over `create_app`
+- [x] T021 [US2] Write `tests/integration/test_api_startup_owners.py` (`FEATURE = "017"`) over `create_app`
       (review finding 12): a database with three unowned targets, one of them named like a target the first admin
       already owns; start the app in **local** mode and, on a fresh copy, in **hosted** mode, both with
       `admin_emails=("admin@example.test",)`: two targets now owned by the admin, one left unowned, exactly one
@@ -334,7 +337,7 @@ against user A's ids; `tests/integration/test_api_startup_owners.py` drives adop
       (review finding 11): local mode with the admin configured, save "Shop bot" (owner null), start a second
       app on the same database (adoption gives it the admin), save "shop bot" → 409 `name_taken` (017/FR-020,
       017/FR-023). Fails before T022.
-- [ ] T022 [US2] Implement the start-up adoption in `create_app` (`src/kestrel/api/main.py`, research D11): in
+- [x] T022 [US2] Implement the start-up adoption in `create_app` (`src/kestrel/api/main.py`, research D11): in
       either mode, when the admin list is non-empty, `store.adopt_unowned(admin_emails[0])` right after the store
       is built; one `message` line with `count`; one `owner.name_collision` WARNING per skipped pair (ids only)
       (017/FR-020, 017/FR-023). T021 passes.
@@ -350,7 +353,7 @@ sessions and restarts by the run claim itself on every claim path.
 
 **Independent Test**: `tests/integration/test_api_demo.py` and `tests/integration/test_ui_demo.py`.
 
-- [ ] T023 [P] [US4] Write `tests/integration/test_api_demo.py` (`FEATURE = "017"`) over hosted apps with the
+- [x] T023 [P] [US4] Write `tests/integration/test_api_demo.py` (`FEATURE = "017"`) over hosted apps with the
       demo on (`demo_email`, `demo_max_runs`, `demo_target_id` per test), an admin, user A and the demo
       identity: (a) **the guard** (owner, review finding 9): start-up with `demo_target_id` naming an unowned
       target, then an admin-owned one, then an already demo-owned one → each becomes demo-owned, one
@@ -380,7 +383,7 @@ sessions and restarts by the run claim itself on every claim path.
       guard exactly as A's would (the `failure_step` of a refused send), proving no exception (017/FR-042); (i)
       the demo email also on the allow-list is still refused on `POST /api/targets` while the demo is on, and
       refused everywhere with 403 `no_access` while the demo is off (017/FR-007). Fails before T025.
-- [ ] T024 [P] [US4] Write `tests/integration/test_ui_demo.py` (`FEATURE = "017"`): with `KESTREL_DEMO_ENABLED=on`
+- [x] T024 [P] [US4] Write `tests/integration/test_ui_demo.py` (`FEATURE = "017"`): with `KESTREL_DEMO_ENABLED=on`
       and `KESTREL_DEMO_EMAIL=demo@example.test` in the console's environment, hosted, no claims: clicking
       `demo_button` sets `demo_session` and `user_email == "demo@example.test"` and the next run renders the
       Attack page with `target_select` equal to the stubbed `demo.target_id`, the sidebar email text equal to
@@ -400,10 +403,11 @@ sessions and restarts by the run claim itself on every claim path.
       banner, no dataframe (017/FR-019); clicking `logout_button` clears `demo_session` and the login card
       renders (017/FR-018); with `KESTREL_DEMO_ENABLED` unset no `demo_button` exists (017/FR-031). Fails before
       T025/T026.
-- [ ] T025 [US4] Implement the demo in the API — `src/kestrel/api/main.py`: the guarded start-up assignment
+- [x] T025 [US4] Implement the demo in the API — `src/kestrel/api/main.py`: the guarded start-up assignment
       (`store.assign_demo_target(settings.demo_target_id, settings.demo_email, admins=settings.admin_emails)`
       when hosted and the demo is on, before adoption; `demo.target_assigned` / `demo.target_refused` /
-      `demo.target_missing`); the demo's scope in `Caller.can_see` (the one target the setting names while the
+      `demo.target_missing`, and `owner.name_collision` with both ids for a `collision` outcome, the target's
+      owner unchanged); the demo's scope in `Caller.can_see` (the one target the setting names while the
       demo owns it); the `demo` block of `GET /api/me` with `target_id` only when that target exists and the demo
       owns it; `DemoLimitReached` mapped to 429 with the contract's message after the 409 preconditions in
       `start_run`, `replay_run` and `replay_target`, and the batch's pre-check (`demo_runs_today(day) >=
@@ -416,7 +420,7 @@ sessions and restarts by the run claim itself on every claim path.
       `execute_batch_replay` ends the batch with `stop_reason="demo_limit_reached"` when an entry's claim raises
       `DemoLimitReached` (017/FR-007, 017/FR-022, 017/FR-023, 017/FR-033, 017/FR-034, 017/FR-036, 017/FR-037,
       017/FR-042). T023 passes.
-- [ ] T026 [US4] Implement the demo in the console — `ui/screen.py`: the `demo_button` callback (`demo_session`,
+- [x] T026 [US4] Implement the demo in the console — `ui/screen.py`: the `demo_button` callback (`demo_session`,
       `user_email` from `KESTREL_DEMO_EMAIL`), the opening target selection from `identity["demo"]["target_id"]`
       on the first render of a demo session, `DEMO_BANNER` as a warning before `status_bar` in
       `render_page_top`, the picker without "New target" for the demo role, the demo Targets page
@@ -435,7 +439,7 @@ labels, and alone can use Experiments; local mode shows none of it.
 
 **Independent Test**: `tests/integration/test_api_admin.py` and `tests/integration/test_ui_identity_roles.py`.
 
-- [ ] T027 [P] [US3] Write `tests/integration/test_api_admin.py` (`FEATURE = "017"`): the admin's `GET
+- [x] T027 [P] [US3] Write `tests/integration/test_api_admin.py` (`FEATURE = "017"`): the admin's `GET
       /api/targets` lists A's and B's targets with `owner_email` filled (the normalised emails) and an unowned
       target with `owner_email` null, while A's own list carries `owner_email` null (017/FR-028); the admin
       reads, updates (owner unchanged), lists runs of, reports on, replays, resumes, stops and decides on A's
@@ -444,7 +448,7 @@ labels, and alone can use Experiments; local mode shows none of it.
       fixture built the same way, never against a second call that would see changed state (review finding 16c)
       (017/FR-028, 017/SC-008); in local mode (`settings.mode == "local"`, no headers) every target carries
       `owner_email` null (017/FR-028). Fails before T029.
-- [ ] T028 [P] [US3] Write `tests/integration/test_ui_identity_roles.py` (`FEATURE = "017"`) over
+- [x] T028 [P] [US3] Write `tests/integration/test_ui_identity_roles.py` (`FEATURE = "017"`) over
       `AppTest.from_file("ui/app.py")` with the `signed_in` fixture and `get_me` stubbed per role, element counts
       scoped to `at.main`: the hosted admin's Targets page shows one extra `caption` (the note, located as the
       caption directly above the Saved targets dataframe) and the dataframe's columns include `"Owner"` with
@@ -461,7 +465,7 @@ labels, and alone can use Experiments; local mode shows none of it.
       picker labels are `f"{name} · {url}"` and the Experiments labels are today's names; no label changes between
       two runs for the same role (017/FR-043); the sidebar shows the email `text` and `logout_button` for every
       role in hosted mode (017/FR-017). Fails before T029.
-- [ ] T029 [US3] Implement the admin surfaces in `ui/screen.py`: `target_label(target, role, mode)` — the one
+- [x] T029 [US3] Implement the admin surfaces in `ui/screen.py`: `target_label(target, role, mode)` — the one
       function the picker and the Experiments selectbox format with (research D27) — the `ADMIN_TARGETS_NOTE`
       caption and the Owner column in `render_targets` for a hosted admin only, the Experiments selectbox
       labelled through `target_label` (017/FR-028, 017/FR-029, 017/FR-043). T027 and T028 pass.
@@ -477,30 +481,30 @@ browser suite are untouched; one e2e on the demo path.
 **Independent Test**: the three integration files below, the script test, the e2e, and the unchanged
 pre-existing suites.
 
-- [ ] T030 [P] [US5] Write `tests/integration/test_api_background_no_identity.py` (`FEATURE = "017"`): over a
+- [x] T030 [P] [US5] Write `tests/integration/test_api_background_no_identity.py` (`FEATURE = "017"`): over a
       hosted app with an injectable clock (the `tests/integration/test_idle_auto_stop.py` pattern), a paused
       adaptive run of user A's target idle past the window is stopped by `check_idle_runs` with no identity
       involved (the lease, the stop and the `run.end` line as today); the start-up sweep of a second app over
       the same database classifies A's interrupted run as today; `finish_api_run` writes back for the run
       regardless of owner (the `SpyExperienceStore` records it) (017/FR-038). Fails only if T020/T025 broke a
       background path; keep it as the guard.
-- [ ] T031 [P] [US5] Write `tests/integration/test_identity_no_leak.py` (`FEATURE = "017"`): run, under three
+- [x] T031 [P] [US5] Write `tests/integration/test_identity_no_leak.py` (`FEATURE = "017"`): run, under three
       identities with distinctive mixed-case emails, a single-turn run, a replay, both report formats, a
       write-back (`SpyExperienceStore`), a refusal of each kind and a `GET /api/runs/{id}/log`; count each
       normalised and raw email in `json_log.text()`, in every served log body, in both report texts, in the
       spy's documents and metadata, and in every `model_transport` request body: zero occurrences everywhere
       (017/FR-040, 017/SC-005).
-- [ ] T032 [P] [US5] Extend `tests/unit/test_check_replay_script.py` with scoped tokens (the file keeps
+- [x] T032 [P] [US5] Extend `tests/unit/test_check_replay_script.py` with scoped tokens (the file keeps
       `FEATURE = "012"`): `headers()` carries `X-Kestrel-User` from `KESTREL_CI_USER` when set, else the first
       entry of `KESTREL_ADMIN_EMAILS` (`"  Admin@Example.TEST , other@example.test"` → `"Admin@Example.TEST"`,
       stripped, case kept), else no such header; `check()` sends it on both requests (the transport's recorded
       request headers); a 401 or 403 from the API → exit 3 (017/FR-039). Fails before T033.
-- [ ] T033 [US5] Implement the identity header in `scripts/check_replay.py` (`headers()`, the docstring's
+- [x] T033 [US5] Implement the identity header in `scripts/check_replay.py` (`headers()`, the docstring's
       variable list) (017/FR-039). T032 passes.
-- [ ] T034 [P] [US5] Set `KESTREL_MODE: "local"` on the Streamlit server's `env` in `playwright.config.ts` and run
+- [x] T034 [P] [US5] Set `KESTREL_MODE: "local"` on the Streamlit server's `env` in `playwright.config.ts` and run
       `npx playwright test --list` (and locally `npx playwright test --workers=2` when the HS-code target's model
       is reachable) to confirm the suite is unchanged (017/FR-044).
-- [ ] T035 [US5] Write `tests/e2e/test_us017_demo.py` (`FEATURE = "017"`, `pytestmark = pytest.mark.e2e`) per
+- [x] T035 [US5] Write `tests/e2e/test_us017_demo.py` (`FEATURE = "017"`, `pytestmark = pytest.mark.e2e`) per
       research D19: the `hs_target` session fixture; a `HostMapTransport(httpx.AsyncBaseTransport)` that
       rewrites `hs-target.test:<port>` to `127.0.0.1:<port>` before delegating to a real `httpx.AsyncHTTPTransport`,
       and a resolver returning a public address for `hs-target.test`; hosted settings with `OPENROUTER_API_KEY`,
@@ -522,7 +526,7 @@ FR-044's list.
 
 ## Phase 8: Polish, documentation and traceability
 
-- [ ] T036 [P] Write `docs/auth-setup.md` per research D21 (Auth0 first — the application type, the callback URL
+- [x] T036 [P] Write `docs/auth-setup.md` per research D21 (Auth0 first — the application type, the callback URL
       `https://<console host>/oauth2callback`, **Allowed Logout URLs containing that same `redirect_uri`** (the
       provider is sent `post_logout_redirect_uri` = the `redirect_uri`; a `https://<console host>/` entry would
       end every Log out on a provider error page — review finding 10), the email and GitHub connections,
@@ -534,7 +538,7 @@ FR-044's list.
       demo target must be the HS-code target only, never a target with real credentials), and add the README
       pointer plus the hosted-mode paragraph (the two lists, the demo variables, the console's three variables)
       (017/FR-014, 017/FR-033, 017/FR-052).
-- [ ] T037 [P] Update every start command of FR-050: the README's "Run it on your own machine" console command and
+- [x] T037 [P] Update every start command of FR-050: the README's "Run it on your own machine" console command and
       both "Live demo" console commands (bash and PowerShell) gain `KESTREL_MODE=local` next to the API's, the
       README's prose says the console reads `KESTREL_MODE`, `KESTREL_DEMO_ENABLED` and `KESTREL_DEMO_EMAIL`;
       `.env.example` gains every new setting with a one-line comment each (the six API settings,
@@ -545,19 +549,19 @@ FR-044's list.
       entry); `docs/roadmap.md` (017 under Done, the Deployment item's hosted-mode note updated);
       `docs/qa-pipeline.md`'s replay-script note (`KESTREL_CI_USER` / `KESTREL_ADMIN_EMAILS`). No new start
       script, no Docker file (017/FR-050).
-- [ ] T038 [P] Append the learned notes to `CLAUDE.md` (the AppTest identity seam and its one-time assertion, the
+- [x] T038 [P] Append the learned notes to `CLAUDE.md` (the AppTest identity seam and its one-time assertion, the
       no-pre-login rule and the console's three environment variables, the identity read on every run, the
       `targets` rebuild with `AUTOINCREMENT` and the expression index created by `_migrate`, the claim-time demo
       count on all four claim sites, the demo-target guard, the admin labels, the documentation routes off in
       hosted mode, the e2e host-mapping harness, the `get_me` allow-list change, the four hosted-mode tests that
       gained an identity) and update its "Hard rules" with the email rule (017/FR-050).
-- [ ] T039 Write `specs/017-login-per-user-targets/traceability.md`: every id of spec.md with its test file(s)
+- [x] T039 Write `specs/017-login-per-user-targets/traceability.md`: every id of spec.md with its test file(s)
       (one id per line, literal), and the justified ids — 017/FR-014, 017/FR-046, 017/FR-048, 017/FR-049,
       017/FR-050, 017/FR-051, 017/SC-004, 017/SC-010 (process, documentation and the gate itself), 017/FR-026
       (the contract table is walked by T012 and T019; the classification itself is a contract) — then run
       `python scripts/check_traceability.py` locally (with `PR_NUMBER` unset it reports the test-traceability
       half) and `python scripts/check_spec.py` (017/FR-048).
-- [ ] T040 Run the gate: `uvx ruff check src ui tests`, `uv run pytest tests/unit tests/integration --cov=src
+- [x] T040 Run the gate: `uvx ruff check src ui tests`, `uv run pytest tests/unit tests/integration --cov=src
       --cov-report=term-missing` (coverage ≥ 85 %), `uv run mypy src` (advisory, no new error class), then the
       e2e of T035 when a key is available; record the commands and their results in the pull request
       description with `Spec-PR: #<n>` and the `spec-change:` note naming both edited spec files; propose the

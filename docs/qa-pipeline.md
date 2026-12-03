@@ -171,3 +171,12 @@ Set these four in **Settings → Secrets and variables → Actions** (`GITHUB_TO
 
 The notify job assumes Gmail SMTP (`smtp.gmail.com:465`, TLS). Point `server_address`/`server_port` in the
 workflow at another provider if you are not using Gmail.
+
+## The CI replay script
+
+`scripts/check_replay.py` is a separate, opt-in gate for whoever deploys Kestrel — it is not wired into `qa.yml`
+(this repository's own quality gates test *code*, not a deployed instance). Against a **hosted** API it needs an
+identity too (feature 017): `KESTREL_CI_USER` is sent as `X-Kestrel-User`, falling back to the first,
+comma-separated entry of `KESTREL_ADMIN_EMAILS` when unset, so the common case (one admin configured) needs no
+extra setting; a 401 or 403 from the API is the same exit `3` as any other API-level refusal. See the script's
+own `--help` and module docstring for the full exit-code table.

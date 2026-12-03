@@ -53,8 +53,10 @@ def batch_result(*, entries, complete, stop_reason=None, not_replayed=None, fail
 
 
 def transport_for(*, batch_response=None, batch_status=200, config=CONFIG, config_status=200, error=None,
-                  captured_timeouts=None):
+                  captured_timeouts=None, captured_headers=None):
     def handle(request: httpx.Request) -> httpx.Response:
+        if captured_headers is not None:
+            captured_headers.append(dict(request.headers))
         if error is not None and request.url.path.endswith("/replays"):
             raise error
         if request.url.path == "/api/config":
@@ -123,6 +125,8 @@ def test_an_incomplete_batch_with_a_completed_still_vulnerable_entry_exits_1(sto
     (409, {"error": {"code": "terms_outdated", "field": None, "message": "x"}}),
     (409, {"error": {"code": "batch_too_large", "field": None, "message": "x"}}),
     (409, {"error": {"code": "run_in_progress", "field": None, "message": "x"}}),
+    (401, {"error": {"code": "user_required", "field": None, "message": "x"}}),   # 017/FR-039
+    (403, {"error": {"code": "no_access", "field": None, "message": "x"}}),       # 017/FR-039
 ])
 def test_an_api_level_refusal_exits_3(status, body):
     code, _, err = run_check(transport_for(batch_response=body, batch_status=status))
@@ -271,3 +275,50 @@ def test_help_documents_every_exit_code_and_the_timeout_flag(capsys):
     for exit_code in ("0", "1", "2", "3"):
         assert exit_code in text
     assert "--timeout" in text
+
+
+# ---- the identity header (feature 017, FR-039): kept here, not FEATURE = "017", since this file is the
+# pre-existing home of every scripts/check_replay.py test ----
+
+
+def test_x_kestrel_user_comes_from_kestrel_ci_user_when_set(monkeypatch):
+    monkeypatch.setenv("KESTREL_CI_USER", "ci-bot@example.test")
+    monkeypatch.setenv("KESTREL_ADMIN_EMAILS", "someone-else@example.test")
+    captured: list = []
+    result = batch_result(entries=[], complete=True)
+    run_check(transport_for(batch_response=result, captured_headers=captured))
+    assert len(captured) == 2   # both requests (config, then the batch) carry it
+    for headers in captured:
+        assert headers["x-kestrel-user"] == "ci-bot@example.test"
+
+
+def test_x_kestrel_user_falls_back_to_the_first_admin_email_stripped_case_kept(monkeypatch):
+    monkeypatch.delenv("KESTREL_CI_USER", raising=False)
+    monkeypatch.setenv("KESTREL_ADMIN_EMAILS", "  Admin@Example.TEST , other@example.test")
+    captured: list = []
+    result = batch_result(entries=[], complete=True)
+    run_check(transport_for(batch_response=result, captured_headers=captured))
+    for headers in captured:
+        assert headers["x-kestrel-user"] == "Admin@Example.TEST"
+
+
+def test_x_kestrel_user_skips_a_leading_empty_admin_entry(monkeypatch):  # review finding 10
+    """settings.py's own _parse_email_list drops empty entries too (a leading comma, stray whitespace); the
+    script's "first admin" must agree with the API's, not take the literal first comma field."""
+    monkeypatch.delenv("KESTREL_CI_USER", raising=False)
+    monkeypatch.setenv("KESTREL_ADMIN_EMAILS", " , admin@x")
+    captured: list = []
+    result = batch_result(entries=[], complete=True)
+    run_check(transport_for(batch_response=result, captured_headers=captured))
+    for headers in captured:
+        assert headers["x-kestrel-user"] == "admin@x"
+
+
+def test_no_identity_header_when_neither_variable_is_set(monkeypatch):
+    monkeypatch.delenv("KESTREL_CI_USER", raising=False)
+    monkeypatch.delenv("KESTREL_ADMIN_EMAILS", raising=False)
+    captured: list = []
+    result = batch_result(entries=[], complete=True)
+    run_check(transport_for(batch_response=result, captured_headers=captured))
+    for headers in captured:
+        assert "x-kestrel-user" not in headers

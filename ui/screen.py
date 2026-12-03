@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import uuid
 from decimal import Decimal
 from pathlib import Path
@@ -64,6 +65,233 @@ ASK_BEFORE_EACH_TURN_CAPTION = ("On: the run pauses before sending each attacker
 NO_REPLY_PLACEHOLDER = "(no reply)"
 EMPTY_REPLY_CAPTION = "(empty reply)"
 ATTENTION_STATES = ("paused", "resumable", "stoppable")   # the runs whose idle-stop time is set (feature 014)
+
+# --- The gate (feature 017): the login page, the no-access page, and the identity read on every hosted run ------
+
+LOGIN_TAGLINE = "Red-team console for AI agents"
+LOGIN_CONFIG_ERROR = ("Sign-in isn't configured. Ask an administrator to set up the [auth] section of "
+                     "the console's secrets file (see docs/auth-setup.md).")
+NO_ACCESS_MESSAGE = "This account has no access to Kestrel. Contact an administrator."
+CONFIG_ERROR_WRONG_MODE = ("Configuration error: the API is running in local mode, but this console is hosted. "
+                          "Set KESTREL_MODE=hosted on the API, or KESTREL_MODE=local on this console.")
+# The three session keys the gate owns (data-model.md): never a widget key (FR-052, test_ui_safety.py).
+_GATE_CACHE_KEYS = ("targets", "runs", "loaded_target", "identity")
+
+# The demo role and the non-admin Experiments gate (contracts/console.md): role mirroring reads `identity` alone,
+# never a second allow-list or quota held in the console (FR-004).
+DEMO_BANNER = "Demo mode: shared demo account"
+DEMO_TARGETS_NOTE = ("This is a prepared example target. The demo account can't create, edit, test or delete "
+                     "targets.")
+EXPERIMENTS_ADMIN_ONLY_NOTE = "Experiments are available to admins only."
+DEMO_LIMIT_CAPTION = "The demo's daily run limit is reached. It resets at 00:00 UTC."
+ADMIN_TARGETS_NOTE = "You see all users' targets."
+
+
+def target_label(target: dict, role: str | None, mode: str) -> str:
+    """The admin's extended label (FR-043, research D27) - `name · url · owner email`, `no owner` for an unowned
+    target - for a hosted admin only; every other role/mode keeps the plain `name · url` the picker always used.
+    The Experiments selectbox calls this only for a hosted admin and falls back to its own, older label (the
+    name alone) otherwise - this function never produces that shape, since it is never asked to for a role or
+    mode that cannot reach the page."""
+    if role == "admin" and mode == "hosted":
+        owner = target.get("owner_email") or "no owner"
+        return f"{target['name']} · {target['url']} · {owner}"
+    return f"{target['name']} · {target['url']}"
+
+
+def login_required() -> bool:
+    """The console's own KESTREL_MODE (owner, Clarifications): unset means hosted, exactly like the API."""
+    return (os.environ.get("KESTREL_MODE") or "").strip().lower() != "local"
+
+
+def demo_enabled() -> bool:
+    return (os.environ.get("KESTREL_DEMO_ENABLED") or "").strip().lower() == "on"
+
+
+def signed_in() -> bool:
+    """A demo session, or a provider sign-in (research D3 fact 1: `is_logged_in` is absent, not False, before one)."""
+    if st.session_state.get("demo_session"):
+        return True
+    return bool(getattr(st.user, "is_logged_in", False))
+
+
+def usable_email() -> str | None:
+    """FR-009: the email claim, plain ASCII (it must travel in a request header), with `email_verified` absent,
+    the boolean True, or the string "true" in any letter case; any other present value - a present null included
+    (review finding 3) - refuses. `st.user` is a Mapping, so `in` tests presence on the underlying claim dict
+    itself; `getattr(..., None)` cannot tell a null claim from a missing one."""
+    if st.session_state.get("demo_session"):
+        return st.session_state.get("user_email")
+    email = getattr(st.user, "email", None)
+    if not email or not str(email).isascii():
+        return None
+    if "email_verified" in st.user:
+        verified = st.user["email_verified"]
+        if verified is not True and str(verified).strip().lower() != "true":
+            return None
+    return str(email).strip()
+
+
+def _start_sign_in() -> None:
+    """Sign in button callback (FR-012): no provider name, so another OpenID Connect provider works by changing
+    only the secrets file. A sign-in that cannot start shows the configuration error instead of a stack trace
+    (FR-016); the login page stays usable."""
+    from streamlit.errors import StreamlitAuthError, StreamlitMissingAuthlibError
+    try:
+        st.login()
+    except (StreamlitAuthError, StreamlitMissingAuthlibError):
+        st.session_state["login_error"] = LOGIN_CONFIG_ERROR
+
+
+def _start_demo() -> None:
+    """Try the demo button callback (FR-032): signs the visitor in as the demo user without the provider or the
+    API; the API decides whether this identity is allowed on the very next request. Review finding 9: with no
+    console `KESTREL_DEMO_EMAIL` configured there is no identity to sign in as at all - refuse with the
+    configuration error instead of starting a session with an empty email (which would reach the API with no
+    identity header, not a demo one)."""
+    email = (os.environ.get("KESTREL_DEMO_EMAIL") or "").strip()
+    if not email:
+        st.session_state["login_error"] = LOGIN_CONFIG_ERROR
+        return
+    st.session_state["demo_session"] = True
+    st.session_state["user_email"] = email
+
+
+def render_login_page() -> None:
+    """FR-011: a centred, bordered card; nothing else of the application renders. No API call is made here."""
+    _, mid, _ = st.columns([1, 1.2, 1])
+    with mid:
+        with st.container(border=True):
+            if LOGO.exists():
+                st.image(str(LOGO), width=72, alt="Kestrel logo")
+            st.title(APP_TITLE)
+            st.caption(LOGIN_TAGLINE)
+            st.button("Sign in", key="sign_in_button", type="primary", on_click=_start_sign_in)
+            if demo_enabled():
+                st.button("Try the demo", key="demo_button", on_click=_start_demo)
+            if st.session_state.get("login_error"):
+                st.error(st.session_state["login_error"])
+
+
+def render_no_access_page() -> None:
+    """FR-008, FR-009, FR-010: a short message and Log out; nothing else."""
+    st.warning(NO_ACCESS_MESSAGE)
+    st.button("Log out", key="logout_button", on_click=sign_out)
+
+
+def _drop_cached_state() -> None:
+    for key in _GATE_CACHE_KEYS:
+        st.session_state[key] = None
+
+
+def refuse_access() -> None:
+    """FR-019: a `403 no_access` from any API call other than the gate's own `load_identity` (which renders the
+    no-access page directly, since it always runs before the sidebar) drops the cached state and starts a fresh
+    run - whatever already rendered earlier in this exact run (the sidebar, in particular) cannot be undone any
+    other way. Called from `api_message`, so every existing error-handling call site gets this for free."""
+    _drop_cached_state()
+    st.rerun()
+
+
+def render_config_error_page() -> None:
+    st.error(CONFIG_ERROR_WRONG_MODE)
+
+
+def render_api_error_page() -> None:
+    """Review finding 9: an unreachable API, or any other non-`no_access` refusal, renders through the same
+    hidden-navigation gate every other gate page uses (the message rides `api_error`, set by the caller) - never a
+    bare `st.error` + `st.stop()`, which would leave a prior run's sidebar links in place (research D4)."""
+    st.error(st.session_state.get("api_error") or "")
+
+
+def _render_gate_page(page) -> None:
+    """One hidden, single-page navigation (research D4): the frontend keeps the last navigation it was sent, so
+    every gate page - login, no-access, the configuration error - renders through this, never a bare `st.stop()`
+    before a navigation call, or a prior run's sidebar links would stay in place."""
+    st.navigation([st.Page(page, title="Gate")], position="hidden").run()
+
+
+def _identity_key(identity: dict | None) -> tuple:
+    """The fields role mirroring depends on (review finding 2): when any of these changes between two runs, every
+    cached list belongs to the old answer and must be dropped, never shown under the new one."""
+    if identity is None:
+        return (None, None, None, None)
+    demo = identity.get("demo") or {}
+    return (identity.get("mode"), identity.get("email"), identity.get("role"), demo.get("target_id"))
+
+
+def load_identity() -> dict | None:
+    """FR-019: read on every hosted script run (and in local mode too, so the role mirroring has one code path,
+    D4); the session key `identity` holds only the latest answer, never a cache that outlives a render."""
+    try:
+        identity = api_client.get_me()
+    except api_client.ApiError as error:
+        body = error.body.get("error") or {}
+        if error.status == 403 and body.get("code") == "no_access":
+            _drop_cached_state()
+            _render_gate_page(render_no_access_page)
+            st.stop()
+            return None
+        st.session_state["api_error"] = api_message(error)
+        _render_gate_page(render_api_error_page)
+        st.stop()
+        return None
+    if login_required() and identity.get("mode") == "local":
+        # FR-052: a hosted console never trusts a local-mode API, which would grant every sign-in the admin role.
+        # Local mode's own identity.get("mode") is "local" too, of course - that branch never reaches here.
+        _render_gate_page(render_config_error_page)
+        st.stop()
+        return None
+    if st.session_state.get("demo_session") and identity.get("role") != "demo":
+        # Review finding 1 (MEDIUM): the console signs "Try the demo" in with its OWN KESTREL_DEMO_EMAIL and the
+        # API cannot tell that session apart from a provider sign-in - it only ever sees an email. Never trust
+        # whatever role the API gives that email: a demo session is only ever the demo role, or refused exactly
+        # like any other identity the API does not recognise as this console's demo. A provider sign-in with the
+        # same email (FR-007) is unaffected - it never sets demo_session.
+        _drop_cached_state()
+        _render_gate_page(render_no_access_page)
+        st.stop()
+        return None
+    previous = st.session_state.get("identity")
+    if _identity_key(identity) != _identity_key(previous):
+        # Review finding 2: targets/runs/loaded_target are cached per session, not refreshed with the identity -
+        # a role (or, for the demo, the target) that changed between two runs must never keep showing the old
+        # role's data, even though the API itself always answers the new role correctly on the very next call.
+        st.session_state["targets"] = None
+        st.session_state["runs"] = None
+        st.session_state["loaded_target"] = None
+        st.session_state["target_select"] = None
+    st.session_state["identity"] = identity
+    return identity
+
+
+def sign_out() -> None:
+    """FR-018: a demo session clears its own session state; a provider session calls `st.logout()`, which ends the
+    session and runs the provider's sign-out when it offers one (the provider's allowed logout URL is the
+    console's `redirect_uri`, so the browser returns to the login card)."""
+    if st.session_state.get("demo_session"):
+        st.session_state.clear()
+    else:
+        st.logout()
+
+
+def run_gate() -> None:
+    """The whole gate (D4): hosted mode renders the login or no-access page and stops before anything else; local
+    mode and an allowed hosted sign-in both reach `load_identity()`, so the role mirroring reads one code path.
+    One `st.navigation(...)` call either way (never a bare `st.stop()` before it): the frontend keeps the last
+    navigation it was sent, so a run that skipped it would leave the previous run's sidebar links in place."""
+    if login_required():
+        if not signed_in():
+            _render_gate_page(render_login_page)
+            st.stop()
+            return
+        email = usable_email()
+        if email is None:
+            _render_gate_page(render_no_access_page)
+            st.stop()
+            return
+        st.session_state["user_email"] = email
+    load_identity()   # may itself render the no-access or configuration-error page and stop (local mode: never)
 
 # The reference design's style block (docs/ui/mockup.py), character for character (016/FR-002, SC-002). Static:
 # no value from a target, a run or the configuration ever enters it.
@@ -333,7 +561,13 @@ def banner(run: dict, judge: dict | None = None) -> tuple[str | None, str, str]:
 
 
 def api_message(error: api_client.ApiError) -> str:
-    return (error.body.get("error") or {}).get("message") or "Kestrel's API answered with an error."
+    """FR-019: a `403 no_access` found here - on any later API call, after the gate's own `load_identity` already
+    let this run through - drops the cached state and starts over, so every existing caller of this function gets
+    the "no cache that outlives a removal" rule for free, with no change of its own."""
+    body = error.body.get("error") or {}
+    if error.status == 403 and body.get("code") == "no_access":
+        refuse_access()
+    return body.get("message") or "Kestrel's API answered with an error."
 
 
 def errors_from(error: api_client.ApiError, default_field: str) -> dict[str, str]:
@@ -872,7 +1106,11 @@ def status_bar(target: dict | None, runs: list[dict]) -> None:
 
 
 def render_page_top() -> None:
-    """What every page starts with: the status bar, then the shared loaders' notice (research D23)."""
+    """What every page starts with: the demo banner (FR-035), the status bar, then the shared loaders' notice
+    (research D23)."""
+    identity = st.session_state.get("identity") or {}
+    if identity.get("role") == "demo":
+        st.warning(DEMO_BANNER)
     target = st.session_state.get("loaded_target")
     runs = load_runs(target["id"]) if target else []
     status_bar(target, runs)
@@ -881,13 +1119,32 @@ def render_page_top() -> None:
 
 
 def render_picker(targets: list[dict]) -> None:
-    # The option labels are stable (`name · url`, nothing else): Streamlit's selectbox round-trips the *formatted*
-    # option string, so a label that changes between passes (a cue that flips when a run finishes) deserializes
-    # into a stale string and silently resets the picker to "New target", blanking the form (014/FR-062).
-    labels = {t["id"]: f"{t['name']} · {t['url']}" for t in targets}
-    if st.session_state.get("target_select") not in labels:
+    # The option labels are stable (`name · url`, `name · url · owner email` for a hosted admin): Streamlit's
+    # selectbox round-trips the *formatted* option string, so a label that changes between passes (a cue that
+    # flips when a run finishes) deserializes into a stale string and silently resets the picker to "New target",
+    # blanking the form (014/FR-062).
+    identity = st.session_state.get("identity") or {}
+    is_demo = identity.get("role") == "demo"
+    labels = {t["id"]: target_label(t, identity.get("role"), identity.get("mode")) for t in targets}
+    if is_demo and st.session_state.get("loaded_target") is None:
+        # FR-032: the demo opens on its own target (the identity endpoint names it) the first time this session
+        # has none loaded yet; the list only carries the summary shape, so the detail is fetched exactly as
+        # select_target's own picker callback does.
+        demo_target_id = (identity.get("demo") or {}).get("target_id")
+        if demo_target_id in labels:
+            try:
+                fill_form(api_client.get_target(demo_target_id))
+            except api_client.ApiError as error:
+                st.session_state["notice"] = api_message(error)
+    options = list(labels) if is_demo else [NEW_TARGET, *labels]
+    if is_demo:
+        # FR-034: there is no "New target" fallback for this role; with no demo target at all (the setting
+        # unset, or naming a target this account no longer owns) there is nothing to fall back to either.
+        if options and st.session_state.get("target_select") not in options:
+            st.session_state["target_select"] = options[0]
+    elif st.session_state.get("target_select") not in options:
         st.session_state["target_select"] = NEW_TARGET
-    st.selectbox("Target", [NEW_TARGET, *labels], key="target_select", on_change=select_target,
+    st.selectbox("Target", options, key="target_select", on_change=select_target,
                  format_func=lambda target_id: "New target" if target_id == NEW_TARGET else labels[target_id])
     # The cue rides a caption directly beneath the selector, read from the API's own needs_attention field alone -
     # visible without opening the target, never part of an option label (014/FR-062, research D31).
@@ -897,13 +1154,18 @@ def render_picker(targets: list[dict]) -> None:
 
 
 def render_sidebar(config: dict, targets: list[dict]) -> None:
-    """The sidebar every page shares (016/FR-006): the logo, the title and tagline, the target picker, the
-    attacker, judge and mode captions and the prompt versions — no form field."""
+    """The sidebar every page shares (016/FR-006): the logo, the title and tagline, the signed-in email and Log
+    out in hosted mode (feature 017, FR-017 - absent in local mode, where `user_email` is never set), the target
+    picker, the attacker, judge and mode captions and the prompt versions — no form field."""
     with st.sidebar:
         if LOGO.exists():
             st.image(str(LOGO), width=72, alt="Kestrel logo")
         st.title(APP_TITLE)
         st.caption(TAGLINE)
+        email = st.session_state.get("user_email")
+        if email:
+            st.text(email)   # a name may contain markup: plain text, never markdown
+            st.button("Log out", key="logout_button", on_click=sign_out)
         render_picker(targets)
         attacker = config.get("attacker") or {}
         if attacker.get("configured"):
@@ -1043,18 +1305,35 @@ def render_targets(targets: list[dict]) -> None:
     st.markdown("**Saved targets**")
     if st.session_state.get("done"):
         st.success(st.session_state["done"])
+    # FR-029: a hosted admin sees every user's targets, so the note and the Owner column sit together, directly
+    # above the dataframe - never in local mode, where this same role answers "admin" too.
+    identity = st.session_state.get("identity") or {}
+    is_admin_hosted = identity.get("role") == "admin" and identity.get("mode") == "hosted"
+    if is_admin_hosted:
+        st.caption(ADMIN_TARGETS_NOTE)
     if not targets:
         st.caption(NO_SAVED_TARGETS_CAPTION)
         return
-    st.dataframe([{"Name": t["name"], "URL": t["url"], "Method": t["method"],
-                   "Permission confirmed": t["permission_confirmed_at"][:10], "Terms version": t["terms_version"]}
-                  for t in targets], hide_index=True, width="stretch")
+    rows = [{"Name": t["name"], "URL": t["url"], "Method": t["method"],
+            "Permission confirmed": t["permission_confirmed_at"][:10], "Terms version": t["terms_version"]}
+           for t in targets]
+    if is_admin_hosted:
+        for row, t in zip(rows, targets):
+            row["Owner"] = t.get("owner_email") or "—"
+    st.dataframe(rows, hide_index=True, width="stretch")
 
 
 def render_targets_page(config: dict, targets: list[dict]) -> None:
     """The Targets page (016/FR-011): the form card left; the connection test and the saved targets right. The
-    pending connection test runs after the card, so its button is drawn disabled while the test blocks."""
+    pending connection test runs after the card, so its button is drawn disabled while the test blocks.
+    The demo role (FR-034) gets the saved-targets table and a note instead - no form, Test connection, Save or
+    Delete."""
     render_page_top()
+    identity = st.session_state.get("identity") or {}
+    if identity.get("role") == "demo":
+        render_targets(targets)
+        st.caption(DEMO_TARGETS_NOTE)
+        return
     form_col, side_col = st.columns([1, 1], gap="medium")
     with form_col:
         with st.container(border=True):
@@ -1113,10 +1392,16 @@ def _render_attack_form(config: dict, families: list[dict]) -> None:
 
     running = st.session_state.get("pending_run") is not None
     adaptive_blocked = is_adaptive and not attacker.get("configured")
+    # FR-036: the demo's shared daily limit, read fresh from the identity endpoint on every run - a 429 already
+    # means the server-side count is at the cap, so the very next render sees runs_left == 0 the same way.
+    demo = (st.session_state.get("identity") or {}).get("demo") or {}
+    demo_limited = demo.get("runs_left") == 0
     st.button("Run attack", key="run_button", type="primary", on_click=start_run,
-              disabled=running or not have_target or adaptive_blocked, width="stretch")
+              disabled=running or not have_target or adaptive_blocked or demo_limited, width="stretch")
     if not have_target:
         st.caption(NO_TARGET_CAPTION)
+    if demo_limited:
+        st.caption(DEMO_LIMIT_CAPTION)
 
 
 SHOWING_RUN_PREFIX = "Showing run #"
@@ -1831,7 +2116,12 @@ def render_experiments(config: dict, targets: list[dict], families: list[dict]) 
     if not targets:
         st.caption(NO_EXPERIMENT_TARGET_CAPTION)
         return
-    labels = {t["id"]: t["name"] for t in targets}
+    identity = st.session_state.get("identity") or {}
+    role, mode = identity.get("role"), identity.get("mode")
+    if role == "admin" and mode == "hosted":
+        labels = {t["id"]: target_label(t, role, mode) for t in targets}
+    else:
+        labels = {t["id"]: t["name"] for t in targets}   # today's label (FR-043): this page is admin-only anyway
     st.selectbox("Experiment target", list(labels), key="exp_target", format_func=lambda i: labels[i],
                  persist_state="session")
     st.radio("Mode", ["Adaptive", "Single-turn"], key="exp_mode", horizontal=True, persist_state="session")
@@ -1939,8 +2229,12 @@ def _render_comparison(result: dict) -> None:
 def render_experiments_page(config: dict, targets: list[dict], families: list[dict]) -> None:
     """The Experiments page (016/FR-013): the setup card left, the result card right; the pending experiment
     creation runs after the card (Start is disabled only without a target, as today: the creation call is a
-    quick POST, so the button is not disabled while it runs)."""
+    quick POST, so the button is not disabled while it runs). Every non-admin (FR-030) sees only a note."""
     render_page_top()
+    identity = st.session_state.get("identity") or {}
+    if identity.get("role") != "admin":
+        st.caption(EXPERIMENTS_ADMIN_ONLY_NOTE)
+        return
     setup_col, result_col = st.columns([3, 2], gap="medium")
     with setup_col:
         with st.container(border=True):

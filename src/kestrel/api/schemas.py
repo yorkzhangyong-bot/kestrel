@@ -133,6 +133,26 @@ class ResumeOut(BaseModel):
     idle_hours: float
 
 
+class DemoOut(BaseModel):
+    """The demo user's block of GET /api/me (feature 017, D13): target_id is the configured demo target only
+    when it exists and the demo owns it, else null."""
+    target_id: int | None
+    max_runs_per_day: int
+    runs_today: int
+    runs_left: int
+
+
+class MeOut(BaseModel):
+    """The identity endpoint (feature 017, D13): the one place the console learns its role and permissions."""
+    mode: Literal["local", "hosted"]
+    email: str | None
+    role: Literal["admin", "user", "demo"]
+    can_manage_targets: bool
+    can_test_connections: bool
+    can_run_experiments: bool
+    demo: DemoOut | None = None
+
+
 class ConfigOut(BaseModel):
     mode: Literal["local", "hosted"]
     defaults: FormDefaults
@@ -374,6 +394,9 @@ class TargetSummary(BaseModel):
     # Feature 014 (FR-062, research D31): whether this target's one possible in_progress run classifies as needing
     # attention - computed live, never stored - so the target selector can cue a stuck run without opening it.
     needs_attention: bool = False
+    # Feature 017 (FR-028): always present; a value only for an admin caller in hosted mode, null otherwise
+    # (local mode, a non-admin, or an unowned target).
+    owner_email: str | None = None
 
 
 class TargetDetail(TargetSummary):

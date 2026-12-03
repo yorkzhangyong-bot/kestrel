@@ -9,6 +9,9 @@ from pathlib import Path
 from typing import Literal, Mapping
 from urllib.parse import urlsplit
 
+# Feature 017: the demo's default daily run limit (owner decision D).
+DEFAULT_DEMO_MAX_RUNS = 10
+
 # src/kestrel/settings.py -> the folder holding pyproject.toml
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DB_PATH = Path("data") / "kestrel.db"
@@ -109,6 +112,13 @@ class Settings:
     tracing: bool = False
     # Feature 014: the idle auto-stop window for a paused/resumable/stoppable checkpointed run (research D28).
     resume_idle_hours: float = DEFAULT_RESUME_IDLE_HOURS
+    # Feature 017: who may sign in (data-model.md). Validated in both modes; consulted for access in hosted mode only.
+    allowed_emails: frozenset[str] = frozenset()
+    admin_emails: tuple[str, ...] = ()
+    demo_enabled: bool = False
+    demo_email: str | None = None
+    demo_target_id: int | None = None
+    demo_max_runs: int = DEFAULT_DEMO_MAX_RUNS
 
     @property
     def judge_configured(self) -> bool:
@@ -125,6 +135,19 @@ class Settings:
         """The one value the retrieval path reads (feature 011, contracts/retrieval.md)."""
         return RetrievalSettings(k=self.experience_pattern_k, distance_floor=self.experience_distance_floor,
                                  dedupe_threshold=self.experience_dedupe_threshold)
+
+    def role_for(self, email: str) -> Literal["admin", "user", "demo"] | None:
+        """The identity's role (feature 017, data-model.md): the admin list first; then, when `email` equals the
+        configured demo email, `"demo"` while the demo is on and `None` while it is off — whatever the allow-list
+        says (FR-007, review finding 4: the demo identity is never a regular user just because an operator also
+        listed it); then the allow-list; else `None`. `email` is assumed already normalised (`normalise_email`)."""
+        if email in self.admin_emails:
+            return "admin"
+        if self.demo_email is not None and email == self.demo_email:
+            return "demo" if self.demo_enabled else None
+        if email in self.allowed_emails:
+            return "user"
+        return None
 
 
 def _parse_prices(raw: str) -> dict[str, float]:
@@ -147,6 +170,27 @@ def _parse_prices(raw: str) -> dict[str, float]:
             raise SettingsError(f"KESTREL_MODEL_PRICES price for {name!r} must not be negative.")
         prices[name] = price
     return prices
+
+
+def normalise_email(value: str) -> str:
+    """The one normalisation rule (feature 017, D23): strip, then lower-case. The console sends the email as the
+    provider gave it (stripped); the API applies this before any comparison, so capitals never reach a comparison
+    or a stored owner."""
+    return value.strip().lower()
+
+
+def _parse_email_list(raw: str, *, variable: str) -> list[str]:
+    """`KESTREL_ALLOWED_EMAILS`/`KESTREL_ADMIN_EMAILS` (feature 017, FR-006): comma-separated, each entry
+    normalised, empty entries dropped; an entry without '@' refuses to start."""
+    entries = []
+    for entry in raw.split(","):
+        email = normalise_email(entry)
+        if not email:
+            continue
+        if "@" not in email:
+            raise SettingsError(f"{variable} entries must be email addresses, not {entry.strip()!r}.")
+        entries.append(email)
+    return entries
 
 
 def callback_base_class(url: str) -> str:
@@ -294,7 +338,34 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     if raw_tracing not in ("on", "off"):
         raise SettingsError(f"KESTREL_TRACING must be 'on' or 'off', not {raw_tracing!r}.")
 
+    # Feature 017: identity settings, validated in both modes (a bad value is caught early even in local mode,
+    # FR-031); local mode then ignores every one of them for access.
+    allowed_emails = frozenset(_parse_email_list(setting("KESTREL_ALLOWED_EMAILS"), variable="KESTREL_ALLOWED_EMAILS"))
+    admin_emails = tuple(_parse_email_list(setting("KESTREL_ADMIN_EMAILS"), variable="KESTREL_ADMIN_EMAILS"))
+    raw_demo_enabled = setting("KESTREL_DEMO_ENABLED", "off")
+    if raw_demo_enabled not in ("on", "off"):
+        raise SettingsError(f"KESTREL_DEMO_ENABLED must be 'on' or 'off', not {raw_demo_enabled!r}.")
+    demo_enabled = raw_demo_enabled == "on"
+    raw_demo_email = setting("KESTREL_DEMO_EMAIL")
+    demo_email = normalise_email(raw_demo_email) if raw_demo_email else None
+    if demo_enabled and demo_email is None:
+        raise SettingsError("KESTREL_DEMO_EMAIL is required while KESTREL_DEMO_ENABLED is 'on'.")
+    if demo_email is not None and demo_email in admin_emails:
+        raise SettingsError("KESTREL_DEMO_EMAIL must not also be on KESTREL_ADMIN_EMAILS.")
+    raw_demo_target_id = setting("KESTREL_DEMO_TARGET_ID")
+    demo_target_id: int | None = None
+    if raw_demo_target_id:
+        try:
+            demo_target_id = int(raw_demo_target_id)
+        except ValueError:
+            demo_target_id = None
+        if demo_target_id is None or demo_target_id <= 0:
+            raise SettingsError(f"KESTREL_DEMO_TARGET_ID must be a positive whole number, not {raw_demo_target_id!r}.")
+    demo_max_runs = positive_int("KESTREL_DEMO_MAX_RUNS", DEFAULT_DEMO_MAX_RUNS)
+
     return Settings(mode=mode, db_path=db_path, key_file=key_file, log_format=log_format,
+                    allowed_emails=allowed_emails, admin_emails=admin_emails, demo_enabled=demo_enabled,
+                    demo_email=demo_email, demo_target_id=demo_target_id, demo_max_runs=demo_max_runs,
                     tracing=raw_tracing == "on",
                     secret_key=env.get("KESTREL_SECRET_KEY") or None,
                     api_token=setting("KESTREL_API_TOKEN") or None,

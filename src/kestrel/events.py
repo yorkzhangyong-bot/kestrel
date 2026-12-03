@@ -99,6 +99,15 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "tracing.export_failed": ("error",),
     "tracing.span_failed": ("error",),
     "message": ("path", "count", "stored_version", "expected_version"),
+    # Feature 017 (contracts/log-records-delta.md): identity, role, owner and demo-limit refusals; the start-up
+    # warning when nobody can sign in; the demo-target guard's three outcomes; a name collision at adoption or the
+    # demo assignment. All unscoped, none carrying an email.
+    "auth.refused": ("reason_kind",),
+    "auth.nobody_allowed": (),
+    "demo.target_assigned": ("target_id",),
+    "demo.target_refused": ("target_id",),
+    "demo.target_missing": ("target_id",),
+    "owner.name_collision": ("target_id", "existing_target_id"),
 }
 
 _PRICES: Mapping[str, float] = {}
