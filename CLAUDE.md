@@ -2,7 +2,8 @@
 
 Autonomous red-teaming agent for tool-using AI agents: register an HTTP chat target you own, pick an attack
 family, and Kestrel runs single-turn or adaptive multi-turn attacks, judges them (hard evidence first), learns
-across runs, and reports mapped to the OWASP LLM Top 10. Features 001–012 are merged.
+across runs, and reports mapped to the OWASP LLM Top 10. Features 001–012, 013 (part 1), 014, 016 and 017 are
+merged (013 part 2 is parked on branch `013-part2-wip`).
 
 ## Working with me
 - Keep replies short.
