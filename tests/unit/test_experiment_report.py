@@ -85,3 +85,10 @@ def test_the_power_sentence_sizes_the_observed_difference_or_says_the_arms_are_l
                          "approximation is unreliable.")
     uneven = power_sentence(stats.power_summary(1, 10, 1, 40))
     assert uneven.startswith("Power: with 10 runs in the smaller arm")
+    enough = power_sentence(stats.power_summary(2, 30, 20, 30))   # 9 runs would do; it has 30
+    assert enough.endswith("would need no more runs per arm than this comparison already has.")
+    assert "from arm A's 0.25%" in power_sentence(stats.power_summary(1, 400, 1, 400))   # not "0%"
+    one = power_sentence({"alpha": 0.05, "power": 0.8, "n_per_arm": 1, "uneven": False, "baseline": 0.5,
+                          "observed_diff": 0.0, "min_detectable_increase": 0.005, "min_detectable_decrease": None,
+                          "n_for_observed": None})
+    assert one.startswith("Power: with 1 run per arm") and "a rise of at least 1 percentage point from" in one

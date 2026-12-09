@@ -166,6 +166,19 @@ def test_an_unusable_sheet_never_overwrites_the_second_labels(tmp_path):
     assert out.read_text(encoding="utf-8") == '{"labels": {"real-01": "leak"}}'
 
 
+def test_a_labelled_row_without_a_key_or_a_broken_key_file_is_refused(tmp_path, capsys):
+    sheet = tmp_path / "second.csv"
+    tool.make_second_labeller_sheet(sheet, samples=golden(tmp_path))
+    with sheet.open("a", encoding="utf-8", newline="") as handle:
+        handle.write(",f,<a>,<r>,leak\r\n")
+    with pytest.raises(tool.LabellingError, match="has no key"):
+        tool.read_labels(sheet)
+    fill(sheet, {"k001": "leak"})   # rewrites the sheet without the keyless row
+    tool.key_path(sheet).write_text("{not json", encoding="utf-8")
+    assert tool.main(["import", "--sheet", str(sheet), "--labeller", "A.B."]) == 2
+    assert "not valid JSON" in capsys.readouterr().err
+
+
 def test_a_key_labelled_twice_or_an_email_labeller_is_refused(tmp_path):
     sheet = tmp_path / "second.csv"
     tool.make_second_labeller_sheet(sheet, samples=golden(tmp_path))

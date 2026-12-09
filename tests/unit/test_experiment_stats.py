@@ -78,6 +78,8 @@ def test_the_detectable_drop_mirrors_the_rise_and_respects_the_floor():
     assert stats.minimum_detectable_increase(0.9, 30) is None   # no rise from 90% fits 30 runs
     assert stats.minimum_detectable_decrease(0.5, 388) == pytest.approx(0.1, abs=0.005)   # symmetric at 50%
     assert stats.minimum_detectable_decrease(0.0, 100) is None   # no room below 0%
+    with pytest.raises(ValueError, match="direction"):
+        stats.minimum_detectable_change(0.5, 30, direction=0)
 
 
 def test_the_power_summary_sizes_the_observed_difference_and_names_the_detectable_one():

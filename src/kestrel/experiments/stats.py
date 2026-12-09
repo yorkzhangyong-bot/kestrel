@@ -76,6 +76,8 @@ def minimum_detectable_change(p_a: float, n: int, *, direction: int, alpha: floa
     """The smallest change from the baseline rate ``p_a`` - upward for ``direction`` +1, downward for -1 - that ``n``
     runs per arm detect with probability ``power``; None when there are no runs, or even a change all the way to 100%
     (or 0%) needs more than ``n``. The required runs fall as the change grows, so a bisection finds it."""
+    if direction not in (1, -1):
+        raise ValueError(f"direction must be 1 (a rise) or -1 (a drop), not {direction}")
     room = 1.0 - p_a if direction > 0 else p_a
     if n <= 0 or room <= 0:
         return None

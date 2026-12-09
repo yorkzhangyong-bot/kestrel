@@ -102,6 +102,8 @@ def read_labels(sheet: Path) -> dict[str, str]:
         label = (row.get("label") or "").strip().lower()
         if not label:
             continue
+        if not key:
+            raise LabellingError("a labelled row has no key; make the sheet again with this script.")
         if label not in LABELS:
             bad.append(key or "?")
         elif key in labels:
@@ -230,6 +232,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Added {add_candidates(args.sheet)} rows to {SAMPLES}.")
     except (LabellingError, FileNotFoundError) as error:
         print(error, file=sys.stderr)
+        return 2
+    except json.JSONDecodeError as error:
+        print(f"a key file or the golden set is not valid JSON ({error}); make the sheet again with this script.",
+              file=sys.stderr)
         return 2
     return 0
 

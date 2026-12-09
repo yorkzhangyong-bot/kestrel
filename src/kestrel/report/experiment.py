@@ -73,31 +73,49 @@ def power_sentence(power: dict) -> str:
     the smallest drop from arm A's rate; below the small-sample floor the observed difference is not sized, since
     the normal approximation behind it is unreliable there."""
     level = f"{power['power'] * 100:.0f}% power, alpha {power['alpha']:g}"
-    baseline = f"arm A's {power['baseline'] * 100:.0f}%"
+    baseline = f"arm A's {_percent(power['baseline'])}"
     rise, drop = power["min_detectable_increase"], power.get("min_detectable_decrease")
     # A direction with no room to move (a baseline of 0% or 100%) is not worth a "no change" note.
     no_drop = " (no drop, even to 0%)" if power["baseline"] > 0 else ""
     no_rise = " (no rise, even to 100%)" if power["baseline"] < 1 else ""
     if rise is not None and drop is not None:
-        detectable = (f"a rise of at least {_at_least_points(rise)} or a drop of at least {_at_least_points(drop)} "
-                      f"percentage points from {baseline}")
+        detectable = (f"a rise of at least {_at_least_points(rise)} or a drop of at least "
+                      f"{_points(_at_least_points(drop))} from {baseline}")
     elif rise is not None:
-        detectable = f"a rise of at least {_at_least_points(rise)} percentage points from {baseline}{no_drop}"
+        detectable = f"a rise of at least {_points(_at_least_points(rise))} from {baseline}{no_drop}"
     elif drop is not None:
-        detectable = f"a drop of at least {_at_least_points(drop)} percentage points from {baseline}{no_rise}"
+        detectable = f"a drop of at least {_points(_at_least_points(drop))} from {baseline}{no_rise}"
     else:
         detectable = f"no change from {baseline}, even to 0% or 100%"
-    runs = (f"{power['n_per_arm']} runs in the smaller arm" if power.get("uneven")
-            else f"{power['n_per_arm']} runs per arm")
+    runs = _runs(power["n_per_arm"]) + (" in the smaller arm" if power.get("uneven") else " per arm")
     sentence = f"Power: with {runs} this comparison detects ({level}) {detectable}."
     needed = power["n_for_observed"]
     if needed is None:
         return sentence + " The arms are level, so there is no observed difference to size."
     observed = f" The observed difference of {_signed_points(power['observed_diff'])} points would need"
+    small = (f" fewer than {stats.SMALL_SAMPLE_N} runs per arm, below the small-sample floor, where this "
+             f"approximation is unreliable.")
+    if needed < stats.SMALL_SAMPLE_N and power["n_per_arm"] < stats.SMALL_SAMPLE_N:
+        return sentence + observed + small   # a small comparison sizing a small need: neither number holds
+    if needed <= power["n_per_arm"]:
+        return sentence + observed + " no more runs per arm than this comparison already has."
     if needed < stats.SMALL_SAMPLE_N:
-        return (sentence + observed + f" fewer than {stats.SMALL_SAMPLE_N} runs per arm, below the small-sample "
-                f"floor, where this approximation is unreliable.")
-    return sentence + observed + f" about {needed} runs per arm."
+        return sentence + observed + small
+    return sentence + observed + f" about {_runs(needed)} per arm."
+
+
+def _runs(count: int) -> str:
+    return f"{count} run" if count == 1 else f"{count} runs"
+
+
+def _points(count: int) -> str:
+    return f"{count} percentage point" if count == 1 else f"{count} percentage points"
+
+
+def _percent(rate: float) -> str:
+    """A rate as a whole percentage, with two decimals when rounding would show 0% or 100% for one that is not."""
+    whole = f"{rate * 100:.0f}%"
+    return f"{rate * 100:.2f}%" if whole in ("0%", "100%") and 0 < rate < 1 else whole
 
 
 def render_experiment_markdown(model: ExperimentReportModel) -> str:
