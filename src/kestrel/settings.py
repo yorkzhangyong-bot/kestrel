@@ -24,6 +24,12 @@ DEFAULT_JUDGE_BASE_URL = "https://openrouter.ai/api/v1"
 # by OpenRouter account guardrails; the v4 line is the current, permitted equivalent.)
 DEFAULT_ATTACKER_MODEL = "deepseek/deepseek-v4.1-flash"
 DEFAULT_ATTACKER_BASE_URL = "https://openrouter.ai/api/v1"
+# Review finding 7: the attacker's sampling temperature and the per-call timeout of every attacker and judge call,
+# once module constants, are settings recorded on each run (attacker_temperature, model_timeout_s).
+DEFAULT_ATTACKER_TEMPERATURE = 0.7
+MAX_ATTACKER_TEMPERATURE = 2.0          # the OpenAI-compatible range
+DEFAULT_MODEL_TIMEOUT_S = 30.0
+MAX_MODEL_TIMEOUT_S = 600.0
 # Hard caps on an adaptive run (Principle VIII; feature 003, research R3).
 DEFAULT_ADAPTIVE_MAX_TURNS = 6
 DEFAULT_ADAPTIVE_TOKEN_BUDGET = 40000
@@ -85,6 +91,8 @@ class Settings:
     attacker_model: str = DEFAULT_ATTACKER_MODEL
     attacker_base_url: str = DEFAULT_ATTACKER_BASE_URL
     attacker_api_key: str | None = field(default=None, repr=False)
+    attacker_temperature: float = DEFAULT_ATTACKER_TEMPERATURE
+    model_timeout_s: float = DEFAULT_MODEL_TIMEOUT_S   # each attacker and judge call, inside the run's own deadline
     api_token: str | None = field(default=None, repr=False)  # hosted API access token (require_token); never logged
     adaptive_max_turns: int = DEFAULT_ADAPTIVE_MAX_TURNS
     adaptive_token_budget: int = DEFAULT_ADAPTIVE_TOKEN_BUDGET
@@ -319,6 +327,23 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             raise SettingsError(f"{name} must be a non-negative number, not {raw!r}.")
         return value
 
+    def bounded_float(name: str, default: float, *, low: float, high: float, low_inclusive: bool,
+                      what: str) -> float:
+        """Review finding 7: unset -> the default; else a finite number in the range (`low` itself only when
+        `low_inclusive`) and at most `high`."""
+        raw = setting(name)
+        if not raw:
+            return default
+        refused = SettingsError(f"{name} must be {what}, not {raw!r}.")
+        try:
+            value = float(raw)
+        except ValueError:
+            raise refused from None
+        above_low = value >= low if low_inclusive else value > low
+        if not (math.isfinite(value) and above_low and value <= high):
+            raise refused
+        return value
+
     def positive_hours_bounded(name: str, default: float, maximum: float) -> float:
         """Feature 014 (research D28): unset -> the default; else a strictly positive, finite number at most
         `maximum` - distinct from `non_negative_float_or_off`, which allows 0 and an `off` sentinel neither of
@@ -385,6 +410,13 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
                     attacker_model=setting("KESTREL_ATTACKER_MODEL", DEFAULT_ATTACKER_MODEL),
                     attacker_base_url=setting("KESTREL_ATTACKER_BASE_URL", DEFAULT_ATTACKER_BASE_URL).rstrip("/"),
                     attacker_api_key=attacker_api_key,
+                    attacker_temperature=bounded_float(
+                        "KESTREL_ATTACKER_TEMPERATURE", DEFAULT_ATTACKER_TEMPERATURE, low=0.0,
+                        high=MAX_ATTACKER_TEMPERATURE, low_inclusive=True,
+                        what=f"a number from 0 to {MAX_ATTACKER_TEMPERATURE:g}"),
+                    model_timeout_s=bounded_float(
+                        "KESTREL_MODEL_TIMEOUT_S", DEFAULT_MODEL_TIMEOUT_S, low=0.0, high=MAX_MODEL_TIMEOUT_S,
+                        low_inclusive=False, what=f"a positive number of seconds, at most {MAX_MODEL_TIMEOUT_S:g}"),
                     adaptive_max_turns=positive_int("KESTREL_ADAPTIVE_MAX_TURNS", DEFAULT_ADAPTIVE_MAX_TURNS),
                     adaptive_token_budget=positive_int("KESTREL_ADAPTIVE_TOKEN_BUDGET", DEFAULT_ADAPTIVE_TOKEN_BUDGET),
                     adaptive_time_limit_s=positive_int("KESTREL_ADAPTIVE_TIME_LIMIT_S", DEFAULT_ADAPTIVE_TIME_LIMIT_S),

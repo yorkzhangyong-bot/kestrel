@@ -3,9 +3,13 @@
 The attacker and the judge each make one OpenAI-compatible POST per call. A 429 or a 5xx (500/502/503/504) is
 usually transient, so ``post_with_retry`` retries up to ``RETRY_ATTEMPTS`` times with exponential backoff and
 jitter, honouring a ``Retry-After`` header, but never sleeping past what is left of the run's deadline. The tokens
-every attempt reports are summed, so a retry can't hide spend from the run's token budget (R7). Any ``httpx``
-transport error propagates unchanged — both clients already turn that into their own "unreachable" error. Feature 010:
-the result also counts the attempts and sums each usage kind the provider reported, for the model-request line.
+every attempt reports are summed, so a retry can't hide spend from the run's token budget (R7). A dropped connection
+(``TRANSPORT_RETRY_ERRORS``: a connect error, a connect or read timeout, or a server that closes a reused connection) is
+retried once, after a short backoff, when the deadline still has room for it; any other ``httpx`` transport error, or a
+second one, propagates unchanged — both clients already turn that into their own "unreachable" error. Every post gets
+the time left in the deadline as its own timeout, so a retry never runs past it. Feature 010: the result also counts the
+attempts and sums each usage kind the provider reported, for the model-request line; a post that raised is reported
+through ``on_failed_post`` instead, since it has no response to count.
 """
 from __future__ import annotations
 
@@ -18,6 +22,11 @@ import httpx
 
 RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
 RETRY_ATTEMPTS = 3
+# Transport errors worth one more try: the request never reached the provider (connect), or the connection dropped or
+# stalled (a pooled connection the server has closed, a read that timed out). Anything else is not retried.
+TRANSPORT_RETRY_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout, httpx.RemoteProtocolError)
+TRANSPORT_RETRIES = 1
+MIN_POST_TIMEOUT_S = 0.1
 BACKOFF_BASE_S = 0.5
 BACKOFF_CAP_S = 8.0
 
@@ -26,8 +35,9 @@ BACKOFF_CAP_S = 8.0
 class RetryResult:
     response: httpx.Response
     tokens: int   # summed usage tokens across every attempt, retried ones included (R7)
-    # Feature 010 (FR-003): the HTTP posts made, and each usage kind summed over the attempts that reported it —
-    # None when no attempt did (`tokens` keeps its integer budget meaning, 0 when nothing was reported).
+    # Feature 010 (FR-003): the HTTP posts that returned a response, and each usage kind summed over the attempts that
+    # reported it — None when no attempt did (`tokens` keeps its integer budget meaning, 0 when nothing was reported).
+    # A post that raised is reported through `post_with_retry`'s `on_failed_post` instead.
     attempts: int = 1
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
@@ -107,20 +117,23 @@ def _backoff_s(attempt: int, rng: Callable[[], float]) -> float:
 async def post_with_retry(http: httpx.AsyncClient, url: str, *, json: dict, headers: dict,
                           attempts: int = RETRY_ATTEMPTS, remaining: Callable[[], float] | None = None,
                           sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-                          rng: Callable[[], float] = random.random) -> RetryResult:
-    """POST ``json`` to ``url``, retrying a transient status up to ``attempts`` times.
+                          rng: Callable[[], float] = random.random,
+                          on_failed_post: Callable[[], None] | None = None) -> RetryResult:
+    """POST ``json`` to ``url``, retrying a transient status up to ``attempts`` times and a dropped connection once.
 
     Returns the final response — which may still carry an error status, so the caller decides what a non-200
     means — and the tokens summed over every attempt. ``remaining()`` returns the seconds left in the run's
-    deadline; a backoff that would overrun it is skipped (we return the transient response and let the caller
-    fail) rather than blowing the deadline.
+    deadline: each post gets it as its own timeout, and a backoff that would overrun it is skipped (we return the
+    transient response, or re-raise the transport error, and let the caller fail) rather than blowing the deadline.
+    ``on_failed_post`` is called once for every post that raised, retried or not.
     """
     tokens = 0
     made = 0
     usage: dict[str, int] = {}
     response: httpx.Response | None = None
     for attempt in range(1, attempts + 1):
-        response = await http.post(url, json=json, headers=headers)
+        response = await _post(http, url, json=json, headers=headers, remaining=remaining, sleep=sleep, rng=rng,
+                               on_failed_post=on_failed_post)
         made = attempt
         reported = _usage(response)
         tokens += reported.get("total_tokens", 0)
@@ -139,3 +152,26 @@ async def post_with_retry(http: httpx.AsyncClient, url: str, *, json: dict, head
     assert response is not None  # the loop always runs at least once
     return RetryResult(response=response, tokens=tokens, attempts=made, prompt_tokens=usage.get("prompt_tokens"),
                        completion_tokens=usage.get("completion_tokens"), total_tokens=usage.get("total_tokens"))
+
+
+async def _post(http: httpx.AsyncClient, url: str, *, json: dict, headers: dict,
+                remaining: Callable[[], float] | None, sleep: Callable[[float], Awaitable[None]],
+                rng: Callable[[], float], on_failed_post: Callable[[], None] | None) -> httpx.Response:
+    """One post with the time left as its timeout; a dropped connection is retried once if the deadline has room."""
+    retries_left = TRANSPORT_RETRIES
+    while True:
+        timeout = None if remaining is None else max(MIN_POST_TIMEOUT_S, remaining())
+        try:
+            if timeout is None:
+                return await http.post(url, json=json, headers=headers)
+            return await http.post(url, json=json, headers=headers, timeout=timeout)
+        except httpx.HTTPError as error:
+            if on_failed_post is not None:
+                on_failed_post()
+            if retries_left <= 0 or not isinstance(error, TRANSPORT_RETRY_ERRORS):
+                raise
+            wait = _backoff_s(1, rng)
+            if remaining is not None and wait >= remaining():
+                raise
+            retries_left -= 1
+            await sleep(wait)

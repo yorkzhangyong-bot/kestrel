@@ -180,7 +180,7 @@ def connect(path) -> sqlite3.Connection:
 def test_a_fresh_database_is_created_at_version_12_with_every_new_column_and_table(tmp_path, vault):  # FR-003, FR-004
     path = tmp_path / "data" / "kestrel.db"
     TargetStore(path, vault)
-    assert version(path) == SCHEMA_VERSION == "13"
+    assert version(path) == SCHEMA_VERSION == "14"
     run_columns = columns(path, "runs")
     assert set(NEW_RUNS_COLUMNS) <= set(run_columns)
     assert set(NEW_TABLES) <= tables(path)
@@ -208,7 +208,7 @@ def test_a_v11_database_is_upgraded_additively_and_every_row_survives(v11_db, va
 
     store = TargetStore(v11_db, vault)
 
-    assert version(v11_db) == SCHEMA_VERSION == "13"
+    assert version(v11_db) == SCHEMA_VERSION == "14"
     run_columns = columns(v11_db, "runs")
     assert set(NEW_RUNS_COLUMNS) <= set(run_columns)
     assert set(NEW_TABLES) <= tables(v11_db)
@@ -219,7 +219,7 @@ def test_a_v11_database_is_upgraded_additively_and_every_row_survives(v11_db, va
     after_runs_sql = connect(v11_db).execute(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name='runs'").fetchone()[0]
     assert after_runs_sql.startswith(before_runs_sql.rstrip(")").rstrip())
-    assert after_runs_sql.rstrip(")").rstrip().endswith("last_activity_at TEXT")
+    assert after_runs_sql.rstrip(")").rstrip().endswith("model_timeout_s REAL")   # the last column v14 ALTER-adds
     assert [t.attacker_message for t in store.list_turns(1)] == ["<turn>"]
 
 
@@ -268,7 +268,7 @@ def test_migrating_an_already_v12_database_a_second_time_is_a_no_op(v11_db, vaul
         "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone()[0]
               for name in ("runs", *NEW_TABLES)}
     TargetStore(v11_db, vault)
-    assert version(v11_db) == "13"
+    assert version(v11_db) == "14"
     after = {name: connect(v11_db).execute(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone()[0]
              for name in ("runs", *NEW_TABLES)}

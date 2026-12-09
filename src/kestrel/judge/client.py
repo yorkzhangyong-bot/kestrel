@@ -11,12 +11,14 @@ recommender prompt texts are not in this module: they are read from the prompt r
 from __future__ import annotations
 
 import asyncio
+import copy
 import time
 from typing import Awaitable, Callable
 
 import httpx
 
 from kestrel import events, prompt_registry
+from kestrel.model_http import own_or_bound
 from kestrel.prompting import DATA_RULE, fence
 from kestrel.retry import CallTally, post_with_retry
 from kestrel.judge.verdict import (RECOMMEND_SCHEMA, RESPONSE_SCHEMA, ParsedVerdict, Recommendation, Verdict,
@@ -26,7 +28,7 @@ MAX_REPLY_CHARS = 2_000     # the cut the screen already uses to display a reply
 MAX_CONTEXT_CHARS = 6_000   # the conversation sent to the judge, kept from the TAIL so the latest turn is never cut
 MAX_ANSWER_TOKENS = 600     # a verdict and one line, with headroom so a verbose model's JSON is not truncated (FR-022)
 MAX_RECOMMEND_TOKENS = 400  # a few sentences of concrete fix advice (feature 005, FR-012)
-DEFAULT_TIMEOUT_S = 30.0
+DEFAULT_TIMEOUT_S = 30.0    # KESTREL_MODEL_TIMEOUT_S's default; the app passes the setting
 
 
 class JudgeError(Exception):
@@ -52,6 +54,7 @@ class JudgeClient:
         self._transport = transport
         self._timeout = timeout
         self._sleep = sleep
+        self._http: httpx.AsyncClient | None = None   # the run's shared client, once bound (`with_http`)
         # Feature 009: a prompt-version A/B arm pins a specific judge verdict prompt; None = the active one, read
         # from the registry at call time. Feature 010: the pin carries its reference, `(text, "judge@N")` (FR-007).
         self._system_prompt = system_prompt
@@ -63,6 +66,22 @@ class JudgeClient:
     @property
     def model(self) -> str:
         return self._model
+
+    @property
+    def timeout(self) -> float:
+        """The per-call timeout (KESTREL_MODEL_TIMEOUT_S); recorded on the run."""
+        return self._timeout
+
+    @property
+    def transport(self) -> httpx.AsyncBaseTransport | None:
+        return self._transport
+
+    def with_http(self, http: httpx.AsyncClient) -> "JudgeClient":
+        """A copy of this client that sends every request through `http`, the run's shared client
+        (`model_http.run_clients`), so connections are reused across the run's turns."""
+        bound = copy.copy(self)
+        bound._http = http
+        return bound
 
     @property
     def judge_prompt_ref(self) -> str | None:
@@ -125,12 +144,9 @@ class JudgeClient:
             payload = {"model": self._model, "max_tokens": max_tokens, "temperature": 0, "messages": messages,
                        "response_format": {"type": "json_schema",
                                            "json_schema": {"name": schema_name, "strict": True, "schema": schema}}}
-            try:
-                result = await post_with_retry(http, f"{self._base_url}/chat/completions", json=payload,
-                                               headers=self._headers(), remaining=remaining, sleep=self._sleep)
-            except httpx.HTTPError:
-                tally.failed_to_connect()
-                raise
+            result = await post_with_retry(http, f"{self._base_url}/chat/completions", json=payload,
+                                           headers=self._headers(), remaining=remaining, sleep=self._sleep,
+                                           on_failed_post=tally.failed_to_connect)
             tally.add(result)
             tokens += result.tokens
             if result.response.status_code != 200:
@@ -163,7 +179,7 @@ class JudgeClient:
         error_kind: str | None = None
         with events.child_span("kestrel.model_request") as span:
             try:
-                async with httpx.AsyncClient(transport=self._transport, timeout=limit) as http:
+                async with own_or_bound(self._http, transport=self._transport, timeout=limit) as http:
                     model, tokens = await self._structured_call(
                         http, messages, max_tokens=MAX_ANSWER_TOKENS, schema_name="verdict", schema=RESPONSE_SCHEMA,
                         validate=validate_verdict, remaining=self._remaining(limit), tally=tally)
@@ -198,7 +214,7 @@ class JudgeClient:
         done = False
         error_kind: str | None = None
         try:   # report time, outside any run: logged (on the stream only), never traced (FR-013)
-            async with httpx.AsyncClient(transport=self._transport, timeout=limit) as http:
+            async with own_or_bound(self._http, transport=self._transport, timeout=limit) as http:
                 model, tokens = await self._structured_call(
                     http, messages, max_tokens=MAX_RECOMMEND_TOKENS, schema_name="recommendation",
                     schema=RECOMMEND_SCHEMA, validate=validate_recommendation, remaining=self._remaining(limit),
