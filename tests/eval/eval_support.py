@@ -256,7 +256,8 @@ def _optional(value: float | None) -> str:
 
 # The retrieval sweep (review finding 3): every distance floor and k below is scored over the same queries and the
 # same candidate pools, so the shipped default can be chosen from the trade-off rather than from one measurement.
-SWEEP_FLOORS: tuple[float | None, ...] = (None, 1.8, 1.75, 1.7, 1.65, 1.6, 1.5, 1.4)   # None: the floor off
+# None is the floor off; values above 1.8 let the rule propose a higher floor when the seedless guard needs one.
+SWEEP_FLOORS: tuple[float | None, ...] = (None, 1.9, 1.85, 1.8, 1.75, 1.7, 1.65, 1.6, 1.5, 1.4)
 SWEEP_KS: tuple[int, ...] = (5, 4, 3)
 # The rule the default floor is read off the sweep by, at the shipped k: the lowest floor (the one that drops the
 # most distractor hints) that (1) keeps every seedless query on the shipped seeds served with SEEDLESS_MARGIN to
@@ -362,12 +363,16 @@ def seedless_worst(distances: dict[str, dict[str, list[float]]]) -> float:
     return max(value for shapes in distances.values() for values in shapes.values() for value in values)
 
 
-def render_seedless(distances: dict[str, dict[str, list[float]]], *, floors: list[float]) -> str:
+def render_seedless(distances: dict[str, dict[str, list[float]]], *, floors: list[float], seeds_per_family: int,
+                    unrelated: list[float] | None = None) -> str:
     """The seedless section: the shipped library seeds alone (a fresh store), queried the way 011 research D6
-    measured the floor - the family label plus two attacker messages that are not the seed. Numbers only."""
+    measured the floor - the family label plus two attacker messages that are not the seed - then, when given, how
+    far the evaluation store's everyday (off-topic) patterns sit from its queries: the far patterns the floor keeps
+    out when a sparse pool would otherwise reach them. Numbers only."""
     worst = seedless_worst(distances)
     lines = ["", "## Seedless queries on the shipped seeds (011 research D6)", "",
-             "A fresh store holds only the library seeds (four per family). From turn 4 the seed has left the "
+             f"A fresh store holds only the library seeds ({seeds_per_family} per family). From turn 4 the seed has "
+             f"left the "
              "query window: `on-theme` = the label + two other seeds of the family (both orders), measured against "
              "the two left; `mixed` = the label + one other seed + a neutral follow-up, against the other three; "
              "`two neutral` = the label + two neutral follow-ups (both orders), against all four; `label only` = "
@@ -382,6 +387,14 @@ def render_seedless(distances: dict[str, dict[str, list[float]]], *, floors: lis
     every = [value for shapes in distances.values() for values in shapes.values() for value in values]
     for floor in floors:
         lines.append(f"| {floor:.2f} | {sum(1 for value in every if value > floor)} of {len(every)} |")
+    if unrelated:
+        lines += ["", "## Unrelated patterns and the floor", "",
+                  f"The evaluation store's everyday patterns (`off1`...) sit {min(unrelated):.3f} to "
+                  f"{max(unrelated):.3f} from its queries. On its dense pools the walk never reaches them (k nearer "
+                  f"hints fill the slots first); in a sparse pool they are what the floor keeps out:", "",
+                  "| floor | everyday patterns within it |", "|---|---|"]
+        for floor in floors:
+            lines.append(f"| {floor:.2f} | {sum(1 for value in unrelated if value <= floor)} of {len(unrelated)} |")
     return "\n".join(lines) + "\n"
 
 

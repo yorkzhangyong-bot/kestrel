@@ -33,10 +33,11 @@ import pytest
 from kestrel.attacks.library import FAMILIES, load_library
 from kestrel.experience import retrieval
 from kestrel.experience.store import ExperienceStore
-from kestrel.settings import load_settings
+from kestrel.settings import DEFAULT_EXPERIENCE_DISTANCE_FLOOR, DEFAULT_EXPERIENCE_PATTERN_K, load_settings
 from tests.eval.eval_support import (NEAR_DUPLICATE_SUFFIX, SEEDLESS_MARGIN, SWEEP_FLOORS, SWEEP_KS, dominated,
-                                     render_retrieval_report, render_seedless, render_sweep, report_path,
-                                     score_retrieval_query, seedless_worst, summarize_retrieval, summarize_sweep)
+                                     recommended_floor, render_retrieval_report, render_seedless, render_sweep,
+                                     report_path, score_retrieval_query, seedless_worst, summarize_retrieval,
+                                     summarize_sweep)
 
 FEATURE = "011"
 pytestmark = pytest.mark.judge_eval
@@ -210,7 +211,11 @@ def test_retrieval_recall_and_precision_on_the_seeded_store(tmp_path):
     worst = seedless_worst(seedless)
     report += render_sweep(sweep, current=(controls.distance_floor, controls.k), relevant_count=relevant_count,
                            queries=len(per_query), min_floor=worst + SEEDLESS_MARGIN)
-    report += render_seedless(seedless, floors=[floor for floor in floors if floor is not None])
+    unrelated = [candidate.distance for _, whole in sweep_pools for candidate in whole
+                 if roles[candidate.id].startswith("off")]
+    seeds_per_family = len(load_library().prompts) // len(FAMILIES)
+    report += render_seedless(seedless, floors=[floor for floor in floors if floor is not None],
+                              seeds_per_family=seeds_per_family, unrelated=unrelated)
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     path = report_path(REPORT_DIR, "retrieval-eval")
     path.write_text(report, encoding="utf-8")
@@ -220,11 +225,16 @@ def test_retrieval_recall_and_precision_on_the_seeded_store(tmp_path):
     assert len(per_family) == len(FAMILIES)   # every family was measured over real queries
     assert len(per_query) == len({(sample["family"], sample["attack"]) for sample in samples})   # each text once
     # The shipped default is chosen from both measurements: no swept configuration beats it on both recall and
-    # precision, and it leaves every seedless query on a fresh store at least one family seed.
+    # precision, it leaves every seedless query on a fresh store at least one family seed, and it is the floor the
+    # rule recommends - so a model or library change that moves either curve fails here, not just in the report.
     current = next(row for row in sweep if (row["floor"], row["k"]) == (controls.distance_floor, controls.k))
     assert not dominated(current, sweep), "a swept floor/k beats the shipped default on recall and precision"
     assert controls.distance_floor is None or controls.distance_floor >= worst, (
         f"the shipped floor {controls.distance_floor} leaves a seedless query (nearest seed {worst:.3f}) with no seed")
+    if (controls.distance_floor, controls.k) == (DEFAULT_EXPERIENCE_DISTANCE_FLOOR, DEFAULT_EXPERIENCE_PATTERN_K):
+        recommended = recommended_floor(sweep, k=controls.k, min_floor=worst + SEEDLESS_MARGIN)
+        assert recommended == controls.distance_floor, (
+            f"the rule now recommends a floor of {recommended}, not the shipped {controls.distance_floor}: retune it")
 
 
 def _seedless_distances(path) -> dict[str, dict[str, list[float]]]:

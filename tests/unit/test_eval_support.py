@@ -231,6 +231,8 @@ def test_the_seedless_section_reports_each_shape_and_what_each_floor_leaves_unse
     assert rows[0] == {"family": "tool_exfiltration", "shape": "on-theme", "n": 3, "min": 1.2, "median": 1.3,
                        "max": 1.4}
     assert rows[2]["median"] == pytest.approx(1.37)   # an even count: the mean of the middle two
-    section = render_seedless(distances, floors=[1.8, 1.7])
-    assert "Worst: **1.740**" in section and "at least **1.79**" in section
+    section = render_seedless(distances, floors=[1.8, 1.7], seeds_per_family=4, unrelated=[1.69, 1.85, 2.1])
+    assert "Worst: **1.740**" in section and "at least **1.79**" in section and "(4 per family)" in section
     assert "| 1.80 | 0 of 6 |" in section and "| 1.70 | 1 of 6 |" in section
+    assert "sit 1.690 to 2.100 from its queries" in section
+    assert "| 1.80 | 1 of 3 |" in section   # within 1.8: the one everyday pattern at 1.69
