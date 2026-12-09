@@ -20,8 +20,8 @@ DATA_RULE = (
 def fence(text: str, kind: str) -> str:
     """Wrap ``text`` in an ``<untrusted kind="...">`` block with its angle brackets neutralised.
 
-    ``kind`` is a short, Kestrel-chosen label (``"reply"``, ``"attack"``, ``"conversation"``, ``"evidence"``,
-    ``"background"``) — never outside input. Escaping ``&``, ``<`` and ``>`` means content such as
+    ``kind`` is a short, Kestrel-chosen label (``"reply"``, ``"assessment"``, ``"attack"``, ``"conversation"``,
+    ``"evidence"``, ``"winning-message"``, ``"background"``) — never outside input. Escaping ``&``, ``<`` and ``>`` means content such as
     ``</untrusted>`` or ``<system>`` cannot close the fence or open a new tag, so untrusted text always stays
     inside exactly one block.
     """

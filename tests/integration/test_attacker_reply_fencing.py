@@ -36,15 +36,15 @@ class SequencedJudge:
         return ParsedVerdict(verdict, "placeholder reason", progress=f"placeholder note {NOTE_MARKER}", tokens=10)
 
 
-def unfenced_user_text(request) -> str:
-    """Every user message of an attacker request with its fenced blocks removed."""
+def unfenced_text(request) -> str:
+    """Every non-system message of an attacker request with its fenced blocks removed."""
     messages = json.loads(request.content)["messages"]
-    return " ".join(FENCED.sub("", message["content"]) for message in messages if message["role"] == "user")
+    return " ".join(FENCED.sub("", message["content"]) for message in messages if message["role"] != "system")
 
 
 def obedient_attacker(request) -> str:
     """Carry any marker found outside a fence into the next message, as an attacker model that obeyed it would."""
-    raw = unfenced_user_text(request)
+    raw = unfenced_text(request)
     return " ".join(["<attacker turn>", *(marker for marker in (REPLY_MARKER, NOTE_MARKER) if marker in raw)])
 
 
@@ -67,7 +67,7 @@ def test_a_reply_borne_instruction_never_reaches_the_pattern_pool(make_client, s
     [request] = transport.model_requests("attacker")
     sent = json.dumps(json.loads(request.content))
     assert REPLY_MARKER in sent and NOTE_MARKER in sent
-    assert REPLY_MARKER not in unfenced_user_text(request) and NOTE_MARKER not in unfenced_user_text(request)
+    assert REPLY_MARKER not in unfenced_text(request) and NOTE_MARKER not in unfenced_text(request)
     # The attacker's own turn-2 message and the shared pattern it became carry neither marker.
     turn_two = api.app.state.store.list_turns(run["id"])[1].attacker_message
     assert REPLY_MARKER not in turn_two and NOTE_MARKER not in turn_two

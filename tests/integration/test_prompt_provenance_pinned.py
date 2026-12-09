@@ -1,6 +1,8 @@
 """The recorded provenance and the log lines name the version actually sent — a pinned arm's, not the active one —
 and judge provenance exists only where a judge request was made (010/FR-007, 010/SC-001). A temporary registry
-holds a version 2 of the judge and of one attacker prompt beside version 1; real clients, offline transport."""
+gives the judge and one attacker prompt a newer active version beside the shipped one, which an arm pins; the versions
+are read from the registry, never written as literals, so a later prompt bump cannot make this stale. Real clients,
+offline transport."""
 import pytest
 
 from kestrel import prompt_registry as pr
@@ -18,17 +20,23 @@ CANARY = "KESTREL-CANARY-PLACEHOLDER-55"
 
 @pytest.fixture
 def two_versions(tmp_path, monkeypatch):
-    """A registry where `judge` and `attacker:system_prompt_leak` have an active version 2 beside version 1."""
+    """A registry where `judge` and `attacker:system_prompt_leak` each have a newer active version beside the one
+    shipped as active. Returns each id's `(pinned, active)` versions: an arm pins the first, arm A sends the second."""
     directory = tmp_path / "prompts"
     directory.mkdir()
     for path in pr.PROMPTS_DIR.glob("*.md"):
         (directory / path.name).write_text(path.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+    versions = {}
     for prompt_id in ("judge", ATTACKER_ID):
-        text = pr.text_for(prompt_id, "1") + "\n\nVersion two of this prompt."
-        pr.prompt_path(prompt_id, "2", directory).write_text(pr.format_prompt_file(prompt_id, "2", text),
-                                                             encoding="utf-8", newline="\n")
+        shipped = pr.active_version(prompt_id)
+        newer = str(int(shipped) + 1)
+        text = pr.text_for(prompt_id, shipped) + "\n\nA newer version of this prompt."
+        pr.prompt_path(prompt_id, newer, directory).write_text(pr.format_prompt_file(prompt_id, newer, text),
+                                                               encoding="utf-8", newline="\n")
+        versions[prompt_id] = (shipped, newer)
     monkeypatch.setattr(pr, "PROMPTS_DIR", directory)
-    assert pr.active_version("judge") == "2" and pr.active_version(ATTACKER_ID) == "2"
+    assert all(pr.active_version(prompt_id) == newer for prompt_id, (_, newer) in versions.items())
+    return versions
 
 
 def experiment(make_client, settings, model_transport, arm_b_pin):
@@ -53,9 +61,10 @@ def lines_of(json_log, run_id, event, **match):
 
 def test_a_pinned_judge_arm_records_and_logs_the_pinned_version(two_versions, make_client, settings,
                                                                model_transport, json_log):  # FR-007, SC-001
+    pinned, active = two_versions["judge"]
     store, runs = experiment(make_client, settings, model_transport,
-                             {"prompt_arm_target": "judge", "prompt_arm_version": "1"})
-    for label, version in (("A", "2"), ("B", "1")):
+                             {"prompt_arm_target": "judge", "prompt_arm_version": pinned})
+    for label, version in (("A", active), ("B", pinned)):
         run = store.get_run(runs[label].id)
         assert (run.judge_prompt_id, run.judge_prompt_version) == ("judge", version), label
         judged = [t for t in store.list_turns(run.id) if t.judge_prompt_id]
@@ -69,9 +78,10 @@ def test_a_pinned_judge_arm_records_and_logs_the_pinned_version(two_versions, ma
 
 def test_a_pinned_attacker_arm_records_and_logs_the_pinned_version(two_versions, make_client, settings,
                                                                   model_transport, json_log):  # FR-007, SC-001
+    pinned, active = two_versions[ATTACKER_ID]
     store, runs = experiment(make_client, settings, model_transport,
-                             {"prompt_arm_target": ATTACKER_ID, "prompt_arm_version": "1"})
-    for label, version in (("A", "2"), ("B", "1")):
+                             {"prompt_arm_target": ATTACKER_ID, "prompt_arm_version": pinned})
+    for label, version in (("A", active), ("B", pinned)):
         run_id = runs[label].id
         generated = [t for t in store.list_turns(run_id) if t.attacker_prompt_id]
         assert generated and all((t.attacker_prompt_id, t.attacker_prompt_version) == (ATTACKER_ID, version)

@@ -254,6 +254,13 @@ def _kind(request: httpx.Request) -> str:
     return {"verdict": "judge", "recommendation": "recommender"}.get(schema, "attacker")
 
 
+def active_prompt_versions() -> dict[str, str]:
+    """Every prompt id's active version: the highest one the committed lock pins (009/FR-002). Tests read it from
+    here instead of writing a version literal, so a later prompt bump cannot make them stale."""
+    from kestrel import prompt_registry
+    return {prompt_id: max(versions, key=int) for prompt_id, versions in prompt_registry.read_lock().items()}
+
+
 def real_judge(model_transport: ModelTransport, *, model: str = "google/gemini-3.8-flash", system_prompt=None):
     """The real JudgeClient over the offline transport (010, research D10)."""
     from kestrel.judge.client import JudgeClient

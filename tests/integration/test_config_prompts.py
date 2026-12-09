@@ -1,6 +1,6 @@
 """GET /api/config exposes the active prompt versions — id + version only, never the prompt text
 (009/FR-007, 009/SC-004, 009/FR-012)."""
-from kestrel import prompt_registry as pr
+from tests.support import active_prompt_versions
 
 FEATURE = "009"
 
@@ -14,9 +14,8 @@ EXPECTED_IDS = {
     # Feature 013 (013/SC-008): the planting template the two injection families fill per run.
     "override_task",
 }
-# The active version of each id is the highest one the committed lock pins (009/FR-002). It is read from the lock,
-# never written here, so a later prompt bump cannot make this test stale (features 013 and 008 both bumped some).
-ACTIVE_VERSIONS = {prompt_id: max(versions, key=int) for prompt_id, versions in pr.read_lock().items()}
+# Read from the lock, never written here, so a later prompt bump cannot make this test stale.
+ACTIVE_VERSIONS = active_prompt_versions()
 
 
 def test_config_lists_active_prompt_versions(client):  # 009/FR-007, 013/SC-008
