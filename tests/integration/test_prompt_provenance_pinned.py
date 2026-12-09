@@ -107,7 +107,8 @@ def test_a_single_turn_verdict_records_the_reference_its_judge_line_names(two_ve
     store, run_id = single_turn(make_client, settings, model_transport)
     judge_line = lines_of(json_log, run_id, "model.request", kind="judge")[0]
     run = store.get_run(run_id)
-    assert judge_line["prompt"] == f"{run.judge_prompt_id}@{run.judge_prompt_version}" == "judge@2"
+    active = two_versions["judge"][1]   # the registry's newest judge, read from the fixture, never a literal
+    assert judge_line["prompt"] == f"{run.judge_prompt_id}@{run.judge_prompt_version}" == f"judge@{active}"
 
 
 def test_an_adaptive_run_without_a_judge_records_and_logs_no_judge_reference(make_client, settings, model_transport,
