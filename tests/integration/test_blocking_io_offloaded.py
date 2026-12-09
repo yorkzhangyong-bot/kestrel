@@ -3,8 +3,9 @@
 A run's per-turn retrieval (the attacker's background) and its write-back are synchronous store calls; made on the
 event loop, they stalled every other request the worker was serving. Both now run in a worker thread
 (`asyncio.to_thread`), the way the checkpointer already does, for a live API run and for an experiment repetition.
-Every experience-store call still runs one at a time, as it did on the loop. A spy store records, for each call,
-whether it ran on a thread with a running event loop. Placeholders only.
+The run's resume, decision and stop paths finish through the same offloaded write-back, and the report reads the
+store's counts off the loop too. Every experience-store call runs one at a time under the store's lock. A spy store
+records, for each call, whether it ran on a thread with a running event loop. Placeholders only.
 """
 import asyncio
 import dataclasses
@@ -51,6 +52,10 @@ class ThreadSpyStore(SpyExperienceStore):
         self.calls.append(("write_pattern", on_event_loop()))
         return super().write_pattern(**kwargs)
 
+    def count(self, *args, **kwargs):
+        self.calls.append(("count", on_event_loop()))
+        return super().count(*args, **kwargs)
+
 
 def warm_app(make_client, settings, *, verdict="failed"):
     spy = ThreadSpyStore(settings.chroma_path, embedding_function=StubEmbeddingFunction())
@@ -92,6 +97,31 @@ def test_an_experiment_repetitions_retrieval_and_write_back_run_off_the_event_lo
     names = {name for name, _ in spy.calls}
     assert {"query_patterns", "write_memory"} <= names
     assert not any(on_loop for _, on_loop in spy.calls), spy.calls
+
+
+def test_a_stopped_or_decided_runs_write_back_runs_off_the_event_loop(make_client, settings, model_transport):
+    """Stop and a decision finish through the same offloaded write-back (014's reopened scope)."""
+    from tests.integration.test_approve_node_live import _api, _start_paused
+    from tests.integration.test_stop_endpoint import _target
+    spy = ThreadSpyStore(settings.chroma_path, embedding_function=StubEmbeddingFunction())
+    api = _api(settings, make_client, model_transport, experience=spy, max_turns=3)
+    store = api.app.state.store
+    stopped = _start_paused(api, _target(store))["id"]
+    spy.calls.clear()
+    assert api.post(f"/api/runs/{stopped}/stop").status_code == 200
+    assert ("write_memory", False) in spy.calls and not any(on_loop for _, on_loop in spy.calls)
+    decided = _start_paused(api, _target(store, name="Second target"))["id"]
+    spy.calls.clear()
+    response = api.post(f"/api/runs/{decided}/decision", json={"turn": 2, "decision": "run_to_end"})
+    assert response.status_code == 200 and response.json()["status"] == "finished"
+    assert ("write_memory", False) in spy.calls and not any(on_loop for _, on_loop in spy.calls)
+
+
+def test_the_reports_store_counts_run_off_the_event_loop(make_client, settings):
+    api, spy, target = warm_app(make_client, settings)
+    spy.calls.clear()
+    assert api.get(f"/api/targets/{target.id}/report?format=md").status_code == 200
+    assert ("count", False) in spy.calls and not any(on_loop for _, on_loop in spy.calls)
 
 
 def test_experience_store_calls_still_run_one_at_a_time(settings):

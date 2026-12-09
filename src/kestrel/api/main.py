@@ -818,14 +818,15 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         # (FR-050, research D25): a paused, resumable, or currently-leased/executing adaptive run is not yet a
         # finding either - its own outcome is not yet decided, so it is excluded the same way, by the one column
         # every one of those three shapes still shares: status != "finished".
-        runs = [r for r in store.list_runs(target_id) if r.mode != "replay" and r.status == "finished"]
-        turns_by_run = {run.id: store.list_turns(run.id) for run in runs if run.mode == "adaptive"}
+        # The reads below run in a worker thread, off the event loop (review finding 2): one SQLite query per run,
+        # and the ChromaDB counts, which wait on the experience store's lock while a write-back holds it.
+        runs, turns_by_run = await asyncio.to_thread(_report_runs, store, target_id)
         # One judge call per uncached success (FR-012); cached thereafter. No target send, no experience write.
         recommendations = await recommendations_for(store, app.state.judge, runs, turns_by_run)
-        experience_summary = _experience_counts(app.state.experience, target_id)
+        experience_summary = await asyncio.to_thread(_experience_counts, app.state.experience, target_id)
         # Feature 013: each run's own evidence items, so a finding lists them and the coverage table counts a
         # run confirmed under a class only when one of its items carries that class (FR-044, FR-045).
-        evidence_by_run = {run.id: store.list_evidence(run.id) for run in runs}
+        evidence_by_run = await asyncio.to_thread(lambda: {run.id: store.list_evidence(run.id) for run in runs})
         model = build_report(target=target, runs=runs, turns_by_run=turns_by_run, recommendations=recommendations,
                              experience_summary=experience_summary, now=utc_now(),
                              evidence_by_run=evidence_by_run)
@@ -1321,6 +1322,13 @@ def _mismatch_fields(error: BaseException) -> dict[str, Any]:
     if isinstance(error, SpaceMismatch):
         return {"stored_space": error.stored, "expected_space": error.expected}
     return {}
+
+
+def _report_runs(store: TargetStore, target_id: int) -> tuple[list[Run], dict[int, list[Turn]]]:
+    """The target's finished, non-replay runs and each adaptive one's turns: the report's findings (see
+    target_report for why a replay or an unfinished run is no finding)."""
+    runs = [r for r in store.list_runs(target_id) if r.mode != "replay" and r.status == "finished"]
+    return runs, {run.id: store.list_turns(run.id) for run in runs if run.mode == "adaptive"}
 
 
 def _experience_counts(experience: Any, target_id: int) -> dict | None:

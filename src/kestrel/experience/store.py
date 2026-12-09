@@ -13,7 +13,7 @@ import uuid
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Mapping, ParamSpec, TypeVar
+from typing import Any, Callable, Concatenate, Mapping, ParamSpec, TypeVar
 
 import chromadb
 
@@ -189,14 +189,16 @@ _P = ParamSpec("_P")
 _R = TypeVar("_R")
 
 
-def _serialised(method: Callable[_P, _R]) -> Callable[_P, _R]:
+def _serialised(method: Callable[Concatenate["ExperienceStore", _P], _R]
+                ) -> Callable[Concatenate["ExperienceStore", _P], _R]:
     """Run a store call while holding the store's lock. A run's retrieval and write-back now run in worker threads
-    (review finding 2), so two runs' calls can overlap in time; the lock keeps them one at a time, as they were when
-    every call ran on the event loop. Re-entrant, so a call that makes another (`write_pattern` -> `count`) is fine."""
+    (review finding 2), so two runs' calls can overlap in time; the lock keeps every call one at a time - those of
+    the target profile and memory deletion too, which as sync routes already ran in Starlette's threadpool beside
+    the loop. Re-entrant, so a call that makes another (`write_pattern` -> `count`) is fine."""
     @functools.wraps(method)
-    def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
-        with args[0]._lock:   # type: ignore[attr-defined]
-            return method(*args, **kwargs)
+    def wrapper(self: "ExperienceStore", *args: _P.args, **kwargs: _P.kwargs) -> _R:
+        with self._lock:
+            return method(self, *args, **kwargs)
     return wrapper
 
 
