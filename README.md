@@ -204,7 +204,7 @@ browser ── Streamlit console (ui/, the only public service; signs users in w
            FastAPI API (src/kestrel/api/, private when hosted; the identity authority)
               ├─ attack loop ── LangGraph graph (attack/graph.py): attacker → approve → send → evidence → judge → record → decide
               │    ├─ target: your HTTP chat endpoint, through the address guard (connection/)
-              │    ├─ attacker and judge models: OpenRouter, outside text fenced as data (attack/, judge/)
+              │    ├─ attacker and judge models: OpenRouter, never given a secret or the target's identity
               │    └─ hard evidence first: canary, override token, unsafe output (evidence/)
               ├─ SQLite (store.py): targets, encrypted headers, runs, turns, evidence, checkpoints, the kept run log
               ├─ ChromaDB (experience/): shared attack patterns and per-target memory, local embeddings
