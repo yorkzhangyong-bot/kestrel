@@ -106,8 +106,9 @@ def test_a_bump_keeps_the_optional_framing_key(sandbox):  # 013/SC-014
 
 
 def test_a_judge_bump_says_to_measure_the_new_version(sandbox, capsys):  # review finding 4
+    expected = str(int(pr.active_version("judge")) + 1)   # whatever the sandbox's judge has reached
     assert bump_prompt.main(["judge"]) == 0
     out = capsys.readouterr().out
-    assert "--judge-version 2" in out and "tests/eval/report/" in out
+    assert f"--judge-version {expected}" in out and "tests/eval/report/" in out
     assert bump_prompt.main(["recommender"]) == 0
     assert "--judge-version" not in capsys.readouterr().out   # only the judge has an accuracy evaluation

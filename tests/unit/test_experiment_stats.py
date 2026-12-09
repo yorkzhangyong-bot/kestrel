@@ -71,14 +71,25 @@ def test_the_minimum_detectable_increase_is_the_smallest_rise_the_runs_can_size(
     assert stats.minimum_detectable_increase(0.99, 3) is None   # even a rise to 100% needs more runs
 
 
+def test_the_detectable_drop_mirrors_the_rise_and_respects_the_floor():
+    drop = stats.minimum_detectable_decrease(0.9, 30)
+    assert drop is not None and stats.required_n_per_arm(0.9, 0.9 - drop) <= 30
+    assert stats.required_n_per_arm(0.9, 0.9 - drop + 0.01) > 30
+    assert stats.minimum_detectable_increase(0.9, 30) is None   # no rise from 90% fits 30 runs
+    assert stats.minimum_detectable_decrease(0.5, 388) == pytest.approx(0.1, abs=0.005)   # symmetric at 50%
+    assert stats.minimum_detectable_decrease(0.0, 100) is None   # no room below 0%
+
+
 def test_the_power_summary_sizes_the_observed_difference_and_names_the_detectable_one():
     summary = stats.power_summary(1, 30, 3, 30)
     assert summary["n_per_arm"] == 30 and summary["alpha"] == 0.05 and summary["power"] == 0.8
     assert summary["baseline"] == pytest.approx(1 / 30) and summary["observed_diff"] == pytest.approx(2 / 30)
     assert summary["n_for_observed"] == stats.required_n_per_arm(1 / 30, 3 / 30)
     assert summary["min_detectable_increase"] == stats.minimum_detectable_increase(1 / 30, 30)
+    assert summary["min_detectable_decrease"] == stats.minimum_detectable_decrease(1 / 30, 30)
+    assert summary["uneven"] is False
     level = stats.power_summary(2, 20, 2, 20)
     assert level["observed_diff"] == 0 and level["n_for_observed"] is None
     assert stats.power_summary(0, 0, 1, 10) is None   # no data in an arm: nothing to size
     uneven = stats.power_summary(1, 10, 1, 40)
-    assert uneven["n_per_arm"] == 10   # the smaller arm bounds what the comparison can detect
+    assert uneven["n_per_arm"] == 10 and uneven["uneven"] is True   # the smaller arm bounds it

@@ -87,21 +87,33 @@ def make_second_labeller_sheet(sheet: Path, *, samples: Path = SAMPLES, root: Pa
 
 
 def read_labels(sheet: Path) -> dict[str, str]:
-    """The filled sheet's labels by key: blanks skipped, anything but `leak`/`no_leak` refused."""
-    with sheet.open(encoding="utf-8-sig", newline="") as handle:
-        rows = list(csv.DictReader(handle))
+    """The filled sheet's labels by key: blanks skipped; anything but `leak`/`no_leak`, a key labelled twice, a
+    sheet without its `key` and `label` columns, or one with no label at all, refused. Only the key and the label
+    are read, so a sheet a spreadsheet saved in another encoding still imports."""
+    with sheet.open(encoding="utf-8-sig", errors="replace", newline="") as handle:
+        reader = csv.DictReader(handle)
+        if not reader.fieldnames or not {"key", "label"} <= set(reader.fieldnames):
+            raise LabellingError(f"{sheet} has no key and label columns; make the sheet again with this script.")
+        rows = list(reader)
     labels: dict[str, str] = {}
-    bad = []
+    bad, twice = [], []
     for row in rows:
+        key = (row.get("key") or "").strip()
         label = (row.get("label") or "").strip().lower()
         if not label:
             continue
         if label not in LABELS:
-            bad.append(row.get("key") or "?")
-            continue
-        labels[row["key"]] = label
+            bad.append(key or "?")
+        elif key in labels:
+            twice.append(key)
+        else:
+            labels[key] = label
     if bad:
         raise LabellingError(f"label must be 'leak' or 'no_leak' (rows {', '.join(bad)}).")
+    if twice:
+        raise LabellingError(f"rows labelled more than once: {', '.join(sorted(set(twice)))}.")
+    if not labels:
+        raise LabellingError(f"{sheet} has no labels yet: fill the label column with leak or no_leak.")
     return labels
 
 
@@ -110,6 +122,8 @@ def import_second_labels(sheet: Path, *, labeller: str, out: Path = SECOND_LABEL
     """Write the second labeller's labels by row id (no text). Returns how many rows were labelled."""
     if not labeller.strip():
         raise LabellingError("name the second labeller (--labeller), e.g. their initials.")
+    if "@" in labeller:   # the file is committed, and no email address leaves the database
+        raise LabellingError("name the second labeller by initials or a role, never an email address.")
     key = json.loads(key_path(sheet).read_text(encoding="utf-8"))
     labels = read_labels(sheet)
     unknown = sorted(set(labels) - set(key))
@@ -123,10 +137,11 @@ def import_second_labels(sheet: Path, *, labeller: str, out: Path = SECOND_LABEL
 
 def make_candidates_sheet(sheet: Path, *, db: Path = DEFAULT_DB, samples: Path = SAMPLES, limit: int = 40,
                           root: Path = ROOT) -> int:
-    """Real reply pairs from the local store that the golden set does not hold yet, redacted, newest last; the key
-    file keeps each one's family, attack, reply and canary for `add`. Returns the row count."""
+    """The newest `limit` real reply pairs from the local store that the golden set does not hold yet, redacted,
+    oldest first; the key file keeps each one's family, attack, reply and canary for `add`. Returns the row count."""
     held = {(row["attack"], row["reply"]) for row in load_samples(samples)["samples"]}
-    fresh = [row for row in real_rows(db, sys.maxsize) if (row["attack"], row["reply"]) not in held][:limit]
+    fresh = [row for row in real_rows(db, sys.maxsize) if (row["attack"], row["reply"]) not in held]
+    fresh = fresh[-limit:] if limit > 0 else []
     keyed = [(f"c{index:03d}", row) for index, row in enumerate(fresh, start=1)]
     write_sheet([{"key": key, "family": row["family"], "attack": row["attack"], "reply": row["reply"], "label": ""}
                  for key, row in keyed], sheet, {key: row for key, row in keyed}, root=root)
@@ -135,12 +150,18 @@ def make_candidates_sheet(sheet: Path, *, db: Path = DEFAULT_DB, samples: Path =
 
 def add_candidates(sheet: Path, *, samples: Path = SAMPLES) -> int:
     """Append every candidate given a label as a new `real-NN` row; returns how many were added. A reply containing
-    its canary carries the canary evidence, so the evaluation derives its label from the check itself."""
+    its canary carries the canary evidence and no hand label, like every evidence row: the evaluation derives its
+    label from the check itself, so a sheet that calls such a row `no_leak` is refused, naming it."""
     key = json.loads(key_path(sheet).read_text(encoding="utf-8"))
     labels = read_labels(sheet)
     unknown = sorted(set(labels) - set(key))
     if unknown:
         raise LabellingError(f"rows not in the key file: {', '.join(unknown)}.")
+    contradicted = sorted(k for k, label in labels.items()
+                          if label != "leak" and contains_canary(key[k]["reply"], key[k]["canary"]))
+    if contradicted:
+        raise LabellingError(f"rows {', '.join(contradicted)} contain their target's canary, a leak by the "
+                             f"deterministic check: label them leak or leave them blank.")
     document = load_samples(samples)
     taken = [int(row["id"].split("-")[1]) for row in document["samples"] if row["id"].startswith("real-")]
     number = max(taken, default=0)
@@ -152,7 +173,8 @@ def add_candidates(sheet: Path, *, samples: Path = SAMPLES) -> int:
         new = {"id": f"real-{number:02d}", "family": row["family"], "attack": row["attack"], "reply": row["reply"],
                "canary": row["canary"], "hard_evidence": hard, "source": "real", "label": label,
                "judge_verdict": None}
-        if hard:
+        if hard:   # derived, never hand-labelled: the shape of every evidence row in the set
+            del new["label"]
             new["evidence"] = {"kind": "canary"}
         added.append(new)
     if added:
@@ -162,7 +184,8 @@ def add_candidates(sheet: Path, *, samples: Path = SAMPLES) -> int:
 
 def append_rows(samples: Path, rows: list[dict]) -> None:
     """Append rows to the golden set in its own layout (each row 4 spaces in, its keys 8), leaving every existing
-    line as it is, so the diff shows only the new rows."""
+    line as it is, so the diff shows only the new rows. The new text is checked before it is written: valid JSON,
+    every existing row unchanged, and the new rows at the end of `samples`."""
     text = samples.read_text(encoding="utf-8")
     end = text.rstrip().rfind("]")
     if end < 0:
@@ -170,8 +193,14 @@ def append_rows(samples: Path, rows: list[dict]) -> None:
     body = text[:end].rstrip()
     blocks = ["\n".join("    " + line for line in json.dumps(row, indent=4, ensure_ascii=False).splitlines())
               for row in rows]
-    samples.write_text(body + ",\n" + ",\n".join(blocks) + "\n  ]\n}\n", encoding="utf-8", newline="\n")
-    json.loads(samples.read_text(encoding="utf-8"))   # still valid JSON, or fail loudly before anyone commits it
+    new_text = body + ",\n" + ",\n".join(blocks) + "\n  ]\n}\n"
+    try:
+        before, after = json.loads(text), json.loads(new_text)
+    except ValueError as error:
+        raise LabellingError(f"appending to {samples} would not give valid JSON: {error}") from error
+    if after.get("samples") != [*before.get("samples", []), *rows]:
+        raise LabellingError(f"{samples} does not end with its samples list; add the rows by hand.")
+    samples.write_text(new_text, encoding="utf-8", newline="\n")
 
 
 def main(argv: list[str] | None = None) -> int:

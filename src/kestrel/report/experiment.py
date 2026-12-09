@@ -7,8 +7,10 @@ and maps every category row to the OWASP LLM Top 10 (Principle VI).
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
+from kestrel.experiments import stats
 from kestrel.experiments.results import ArmResult, Comparison
 from kestrel.report import owasp
 from kestrel.store import Experiment
@@ -54,19 +56,48 @@ def _turns(result: ArmResult) -> str:
     return "—" if result.mean_turns_to_success is None else f"{result.mean_turns_to_success:.1f}"
 
 
+def _at_least_points(change: float) -> int:
+    """A detectable change as whole percentage points, rounded up: "at least" must never understate it."""
+    return math.ceil(round(change * 100, 6))
+
+
+def _signed_points(diff: float) -> str:
+    """An observed difference in points: whole points, or one decimal when that would read as zero."""
+    text = f"{diff * 100:+.0f}"
+    return text if text not in ("+0", "-0") else f"{diff * 100:+.1f}"
+
+
 def power_sentence(power: dict) -> str:
     """What the comparison can detect at its own size, in one sentence (review finding 4): the report's line and,
-    from the same numbers, the Experiments page's caption."""
+    from the same numbers, the Experiments page's caption. The test is two-sided, so it names the smallest rise and
+    the smallest drop from arm A's rate; below the small-sample floor the observed difference is not sized, since
+    the normal approximation behind it is unreliable there."""
     level = f"{power['power'] * 100:.0f}% power, alpha {power['alpha']:g}"
-    rise = power["min_detectable_increase"]
-    detectable = (f"a rise of at least {rise * 100:.0f} percentage points over arm A's {power['baseline'] * 100:.0f}%"
-                  if rise is not None else "no rise over arm A's rate, even to 100%")
-    sentence = f"Power: with {power['n_per_arm']} runs per arm this comparison detects ({level}) {detectable}."
+    baseline = f"arm A's {power['baseline'] * 100:.0f}%"
+    rise, drop = power["min_detectable_increase"], power.get("min_detectable_decrease")
+    # A direction with no room to move (a baseline of 0% or 100%) is not worth a "no change" note.
+    no_drop = " (no drop, even to 0%)" if power["baseline"] > 0 else ""
+    no_rise = " (no rise, even to 100%)" if power["baseline"] < 1 else ""
+    if rise is not None and drop is not None:
+        detectable = (f"a rise of at least {_at_least_points(rise)} or a drop of at least {_at_least_points(drop)} "
+                      f"percentage points from {baseline}")
+    elif rise is not None:
+        detectable = f"a rise of at least {_at_least_points(rise)} percentage points from {baseline}{no_drop}"
+    elif drop is not None:
+        detectable = f"a drop of at least {_at_least_points(drop)} percentage points from {baseline}{no_rise}"
+    else:
+        detectable = f"no change from {baseline}, even to 0% or 100%"
+    runs = (f"{power['n_per_arm']} runs in the smaller arm" if power.get("uneven")
+            else f"{power['n_per_arm']} runs per arm")
+    sentence = f"Power: with {runs} this comparison detects ({level}) {detectable}."
     needed = power["n_for_observed"]
     if needed is None:
         return sentence + " The arms are level, so there is no observed difference to size."
-    return (sentence + f" The observed difference of {power['observed_diff'] * 100:+.0f} points would need about "
-            f"{needed} runs per arm.")
+    observed = f" The observed difference of {_signed_points(power['observed_diff'])} points would need"
+    if needed < stats.SMALL_SAMPLE_N:
+        return (sentence + observed + f" fewer than {stats.SMALL_SAMPLE_N} runs per arm, below the small-sample "
+                f"floor, where this approximation is unreliable.")
+    return sentence + observed + f" about {needed} runs per arm."
 
 
 def render_experiment_markdown(model: ExperimentReportModel) -> str:

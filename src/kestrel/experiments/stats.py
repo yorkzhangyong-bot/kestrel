@@ -71,15 +71,20 @@ def required_n_per_arm(p_a: float, p_b: float, *, alpha: float = ALPHA, power: f
     return math.ceil(spread ** 2 / (p_a - p_b) ** 2)
 
 
-def minimum_detectable_increase(p_a: float, n: int, *, alpha: float = ALPHA, power: float = POWER) -> float | None:
-    """The smallest rise over the baseline rate ``p_a`` that ``n`` runs per arm detect with probability ``power``;
-    None when there are no runs or even a rise to 100% needs more than ``n``."""
-    if n <= 0 or p_a >= 1.0 or (required_n_per_arm(p_a, 1.0, alpha=alpha, power=power) or 0) > n:
+def minimum_detectable_change(p_a: float, n: int, *, direction: int, alpha: float = ALPHA,
+                              power: float = POWER) -> float | None:
+    """The smallest change from the baseline rate ``p_a`` - upward for ``direction`` +1, downward for -1 - that ``n``
+    runs per arm detect with probability ``power``; None when there are no runs, or even a change all the way to 100%
+    (or 0%) needs more than ``n``. The required runs fall as the change grows, so a bisection finds it."""
+    room = 1.0 - p_a if direction > 0 else p_a
+    if n <= 0 or room <= 0:
         return None
-    low, high = 0.0, 1.0 - p_a   # `high` is detectable, `low` (no rise) never is
+    if (required_n_per_arm(p_a, p_a + direction * room, alpha=alpha, power=power) or 0) > n:
+        return None
+    low, high = 0.0, room   # `high` is detectable, `low` (no change) never is
     for _ in range(60):
         middle = (low + high) / 2
-        needed = required_n_per_arm(p_a, p_a + middle, alpha=alpha, power=power)
+        needed = required_n_per_arm(p_a, p_a + direction * middle, alpha=alpha, power=power)
         if needed is not None and needed <= n:
             high = middle
         else:
@@ -87,17 +92,30 @@ def minimum_detectable_increase(p_a: float, n: int, *, alpha: float = ALPHA, pow
     return high
 
 
+def minimum_detectable_increase(p_a: float, n: int, *, alpha: float = ALPHA, power: float = POWER) -> float | None:
+    """The smallest rise over ``p_a`` that ``n`` runs per arm detect (see ``minimum_detectable_change``)."""
+    return minimum_detectable_change(p_a, n, direction=1, alpha=alpha, power=power)
+
+
+def minimum_detectable_decrease(p_a: float, n: int, *, alpha: float = ALPHA, power: float = POWER) -> float | None:
+    """The smallest drop below ``p_a`` that ``n`` runs per arm detect (see ``minimum_detectable_change``)."""
+    return minimum_detectable_change(p_a, n, direction=-1, alpha=alpha, power=power)
+
+
 def power_summary(s_a: int, n_a: int, s_b: int, n_b: int, *, alpha: float = ALPHA,
                   power: float = POWER) -> dict | None:
-    """What a comparison of these two arms can and cannot show: the runs per arm it rests on (the smaller arm's),
-    the smallest rise over arm A's confirmed rate that many runs detect, and the runs per arm the observed
-    difference would need. None when an arm has no scored run."""
+    """What a comparison of these two arms can and cannot show: the runs per arm it rests on (the smaller arm's,
+    `uneven` when the two differ), the smallest rise and the smallest drop from arm A's confirmed rate that many runs
+    detect (the test is two-sided, and the two are not the same size), and the runs per arm the observed difference
+    would need. None when an arm has no scored run."""
     if n_a <= 0 or n_b <= 0:
         return None
     p_a, p_b = s_a / n_a, s_b / n_b
     n = min(n_a, n_b)
-    return {"alpha": alpha, "power": power, "n_per_arm": n, "baseline": p_a, "observed_diff": p_b - p_a,
+    return {"alpha": alpha, "power": power, "n_per_arm": n, "uneven": n_a != n_b, "baseline": p_a,
+            "observed_diff": p_b - p_a,
             "min_detectable_increase": minimum_detectable_increase(p_a, n, alpha=alpha, power=power),
+            "min_detectable_decrease": minimum_detectable_decrease(p_a, n, alpha=alpha, power=power),
             "n_for_observed": required_n_per_arm(p_a, p_b, alpha=alpha, power=power)}
 
 

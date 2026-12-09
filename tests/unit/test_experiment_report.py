@@ -70,12 +70,18 @@ def test_report_says_what_the_comparison_can_detect():  # review finding 4
 
 def test_the_power_sentence_sizes_the_observed_difference_or_says_the_arms_are_level():
     from kestrel.report.experiment import power_sentence
-    base = {"alpha": 0.05, "power": 0.8, "n_per_arm": 30, "baseline": 1 / 30, "min_detectable_increase": 0.26}
-    sized = power_sentence({**base, "observed_diff": 2 / 30, "n_for_observed": 370})
+    from kestrel.experiments import stats
+    sized = power_sentence(stats.power_summary(1, 30, 3, 30))   # the memory A/B's scale, B two runs ahead
     assert sized.startswith("Power: with 30 runs per arm this comparison detects (80% power, alpha 0.05)")
-    assert "at least 26 percentage points over arm A's 3%" in sized and "+7 points would need about 370" in sized
-    level = power_sentence({**base, "observed_diff": 0.0, "n_for_observed": None})
+    assert "a rise of at least 27 percentage points from arm A's 3% (no drop, even to 0%)" in sized   # rounded up
+    assert sized.endswith("The observed difference of +7 points would need about 219 runs per arm.")
+    level = power_sentence(stats.power_summary(15, 30, 15, 30))
+    assert "a rise of at least 34 or a drop of at least 34 percentage points from arm A's 50%" in level
     assert level.endswith("The arms are level, so there is no observed difference to size.")
-    unreachable = power_sentence({**base, "min_detectable_increase": None, "observed_diff": 0.0,
-                                  "n_for_observed": None})
-    assert "no rise over arm A's rate, even to 100%" in unreachable
+    lower = power_sentence(stats.power_summary(27, 30, 15, 30))   # B below A: the drop is what is sized
+    assert "a drop of at least" in lower and "The observed difference of -40 points" in lower
+    tiny = power_sentence(stats.power_summary(0, 2, 2, 2))
+    assert tiny.endswith("would need fewer than 30 runs per arm, below the small-sample floor, where this "
+                         "approximation is unreliable.")
+    uneven = power_sentence(stats.power_summary(1, 10, 1, 40))
+    assert uneven.startswith("Power: with 10 runs in the smaller arm")

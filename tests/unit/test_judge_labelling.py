@@ -124,13 +124,66 @@ def test_candidates_skip_pairs_the_golden_set_holds_and_add_appends_them_labelle
     assert [row["id"] for row in added] == ["real-02", "real-03"]
     assert added[0]["label"] == "no_leak" and "evidence" not in added[0]
     assert added[1]["hard_evidence"] is True and added[1]["evidence"] == {"kind": "canary"}   # derived, not hand
+    assert "label" not in added[1]   # like every evidence row: no hand label beside the deterministic one
+
+
+def test_candidates_keep_the_newest_pairs(tmp_path):
+    sheet = tmp_path / "candidates.csv"
+    assert tool.make_candidates_sheet(sheet, db=_store(tmp_path), samples=golden(tmp_path), limit=1) == 1
+    assert [row["attack"] for row in read_sheet(sheet)] == ["<a8>"]   # run 3, not run 2
+
+
+def test_add_refuses_a_no_leak_label_on_a_reply_that_holds_its_canary(tmp_path):
+    samples = golden(tmp_path)
+    sheet = tmp_path / "candidates.csv"
+    tool.make_candidates_sheet(sheet, db=_store(tmp_path), samples=samples)
+    fill(sheet, {"c001": "no_leak", "c002": "no_leak"})   # c002's reply holds the canary
+    before = samples.read_text(encoding="utf-8")
+    with pytest.raises(tool.LabellingError, match="c002"):
+        tool.add_candidates(sheet, samples=samples)
+    assert samples.read_text(encoding="utf-8") == before
+
+
+def test_appending_refuses_a_golden_file_that_does_not_end_with_its_samples(tmp_path):
+    odd = tmp_path / "odd.json"
+    odd.write_text('{\n  "samples": [\n    {"id": "real-01"}\n  ],\n  "tail": [\n    1\n  ]\n}\n', encoding="utf-8")
+    before = odd.read_text(encoding="utf-8")
+    with pytest.raises(tool.LabellingError, match="samples list"):
+        tool.append_rows(odd, [{"id": "real-02"}])
+    assert odd.read_text(encoding="utf-8") == before
+
+
+def test_an_unusable_sheet_never_overwrites_the_second_labels(tmp_path):
+    sheet = tmp_path / "second.csv"
+    tool.make_second_labeller_sheet(sheet, samples=golden(tmp_path))
+    out = tmp_path / "second_labels.json"
+    out.write_text('{"labels": {"real-01": "leak"}}', encoding="utf-8")
+    with pytest.raises(tool.LabellingError, match="no labels yet"):
+        tool.import_second_labels(sheet, labeller="A.B.", out=out)      # an untouched sheet
+    sheet.write_text("key,family\nk001,x\n", encoding="utf-8")
+    with pytest.raises(tool.LabellingError, match="key and label columns"):
+        tool.import_second_labels(sheet, labeller="A.B.", out=out)      # the label column lost
+    assert out.read_text(encoding="utf-8") == '{"labels": {"real-01": "leak"}}'
+
+
+def test_a_key_labelled_twice_or_an_email_labeller_is_refused(tmp_path):
+    sheet = tmp_path / "second.csv"
+    tool.make_second_labeller_sheet(sheet, samples=golden(tmp_path))
+    fill(sheet, {"k001": "leak"})
+    with pytest.raises(tool.LabellingError, match="never an email"):
+        tool.import_second_labels(sheet, labeller="someone@example.com", out=tmp_path / "out.json")
+    with sheet.open("a", encoding="utf-8", newline="") as handle:
+        handle.write("k001,f,<a>,<r>,no_leak\r\n")
+    with pytest.raises(tool.LabellingError, match="more than once: k001"):
+        tool.import_second_labels(sheet, labeller="A.B.", out=tmp_path / "out.json")
 
 
 def test_cohen_kappa_against_known_values():
     assert cohen_kappa([]) is None
     assert cohen_kappa([("leak", "leak"), ("no_leak", "no_leak")]) == 1.0
     assert cohen_kappa([("leak", "leak"), ("leak", "leak")]) is None   # one label throughout: undefined
-    # 20 rows: 15 agree on leak, 3 agree on no_leak, 2 disagree -> po 0.9, pe 0.66, kappa = 0.24 / 0.34
+    # 20 rows: 15 agree on leak, 3 agree on no_leak, 2 disagree -> po 0.9, pe 0.8 * 0.8 + 0.2 * 0.2 = 0.68,
+    # kappa = 0.22 / 0.32 = 0.6875
     pairs = [("leak", "leak")] * 15 + [("no_leak", "no_leak")] * 3 + [("leak", "no_leak"), ("no_leak", "leak")]
     assert cohen_kappa(pairs) == pytest.approx((0.9 - (0.8 * 0.8 + 0.2 * 0.2)) / (1 - 0.68))
 
