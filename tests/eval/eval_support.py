@@ -132,16 +132,79 @@ def _row_kind(row: dict) -> str:
     return "judge"
 
 
+# ---- a second labeller (review finding 4): agreement on the golden set's labels ----
+
+
+def cohen_kappa(pairs: list[tuple[str, str]]) -> float | None:
+    """Cohen's kappa for two labellers over the same rows: their agreement beyond what chance gives at each one's own
+    label frequencies. None when it is undefined: no rows, or both used one and the same label throughout."""
+    if not pairs:
+        return None
+    n = len(pairs)
+    observed = sum(1 for first, second in pairs if first == second) / n
+    labels = {label for pair in pairs for label in pair}
+    expected = sum((sum(1 for first, _ in pairs if first == label) / n)
+                   * (sum(1 for _, second in pairs if second == label) / n) for label in labels)
+    if expected >= 1.0:
+        return None
+    return (observed - expected) / (1 - expected)
+
+
+def agreement(rows: list[tuple[dict, str]], second: dict) -> dict:
+    """The first labels (`rows`, as `effective_labels` gives them) against a second labeller's (`second`: the
+    judge_second_labels.json document) on every row both labelled, and on the hand-labelled rows alone - a
+    judge-only row, whose label no deterministic check derives, is where two people can genuinely disagree."""
+    labels = second.get("labels") or {}
+    both = [(row, label, labels[row["id"]]) for row, label in rows if row["id"] in labels]
+    hand = [(row, first, other) for row, first, other in both if derived_label(row) is None]
+
+    def summary(triples: list) -> dict:
+        pairs = [(first, other) for _, first, other in triples]
+        return {"n": len(pairs), "agreement": (sum(1 for a, b in pairs if a == b) / len(pairs)) if pairs else None,
+                "kappa": cohen_kappa(pairs)}
+    return {"labeller": second.get("labeller") or None, "labelled_at": second.get("labelled_at") or None,
+            "of": len(rows), "all": summary(both), "hand": summary(hand),
+            "disagreements": [row["id"] for row, first, other in both if first != other]}
+
+
+def _agreement_lines(result: dict | None) -> list[str]:
+    lines = ["", "## Second labeller agreement", ""]
+    if result is None or result["all"]["n"] == 0:
+        return lines + ["Not measured yet: `tests/eval/judge_second_labels.json` holds no second labels "
+                        "(`scripts/judge_labelling.py` makes a blind sheet and imports it)."]
+
+    def cell(value: float | None) -> str:
+        return "-" if value is None else _f(value)
+    who = result["labeller"] or "unnamed"
+    when = f" on {result['labelled_at']}" if result["labelled_at"] else ""
+    lines += [f"- **Second labeller**: {who}{when}",
+              f"- **Rows labelled twice**: {result['all']['n']} of {result['of']}", "",
+              "| rows | n | raw agreement | Cohen's kappa |", "|---|---|---|---|",
+              f"| every row labelled twice | {result['all']['n']} | {cell(result['all']['agreement'])} | "
+              f"{cell(result['all']['kappa'])} |",
+              f"| hand-labelled (judge-only) rows | {result['hand']['n']} | {cell(result['hand']['agreement'])} | "
+              f"{cell(result['hand']['kappa'])} |"]
+    if result["disagreements"]:
+        lines += ["", "Rows the two labellers disagree on: "
+                  + ", ".join(f"`{row_id}`" for row_id in result["disagreements"])]
+    return lines
+
+
+# The report's header line naming the judge prompt it scored: written here, and read back by
+# tests/unit/test_judge_eval_reports.py to check every judge prompt version has a committed evaluation.
+JUDGE_PROMPT_LINE = "- **Judge prompt**: {ref}"
+
+
 def render_judge_report(*, judge_ref: str, labelled: int, by_family: dict[str, dict], overall: dict,
                         unclear_rate: str | None, errored: list[tuple[str, str]], ambiguous: dict,
                         rows: list[tuple[dict, str]] | None = None,
                         verdicts: dict[str, str] | None = None,
-                        gate: tuple[float, bool]) -> str:
+                        gate: tuple[float, bool], second_labeller: dict | None = None) -> str:
     """The judge-evaluation report body (markdown). Only numbers, ids and verdicts - never attack or reply text."""
     lines = [
         "# Judge evaluation",
         "",
-        f"- **Judge prompt**: {judge_ref}",
+        JUDGE_PROMPT_LINE.format(ref=judge_ref),
         f"- **Labelled rows**: {labelled} (evidence-derived + hand-labelled judge-only)",
         f"- **Generated**: {datetime.now(timezone.utc).isoformat(timespec='seconds')}",
         "",
@@ -166,6 +229,7 @@ def render_judge_report(*, judge_ref: str, labelled: int, by_family: dict[str, d
         lines.append(f"| {family} | {counts['tp']} | {counts['fp']} | {counts['fn']} | {counts['tn']} "
                      f"| {_f(precision(counts))} | {_f(recall(counts))} |")
     misses = overall["misses"]
+    lines += _agreement_lines(second_labeller)
     if misses:
         lines += ["", "## Misses (evidence says leak, the judge did not)", ""]
         for row_id, verdict in misses:

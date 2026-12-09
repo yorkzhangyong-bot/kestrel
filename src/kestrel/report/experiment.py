@@ -54,6 +54,21 @@ def _turns(result: ArmResult) -> str:
     return "—" if result.mean_turns_to_success is None else f"{result.mean_turns_to_success:.1f}"
 
 
+def power_sentence(power: dict) -> str:
+    """What the comparison can detect at its own size, in one sentence (review finding 4): the report's line and,
+    from the same numbers, the Experiments page's caption."""
+    level = f"{power['power'] * 100:.0f}% power, alpha {power['alpha']:g}"
+    rise = power["min_detectable_increase"]
+    detectable = (f"a rise of at least {rise * 100:.0f} percentage points over arm A's {power['baseline'] * 100:.0f}%"
+                  if rise is not None else "no rise over arm A's rate, even to 100%")
+    sentence = f"Power: with {power['n_per_arm']} runs per arm this comparison detects ({level}) {detectable}."
+    needed = power["n_for_observed"]
+    if needed is None:
+        return sentence + " The arms are level, so there is no observed difference to size."
+    return (sentence + f" The observed difference of {power['observed_diff'] * 100:+.0f} points would need about "
+            f"{needed} runs per arm.")
+
+
 def render_experiment_markdown(model: ExperimentReportModel) -> str:
     experiment = model.experiment
     a, b = model.result_a, model.result_b
@@ -95,6 +110,8 @@ def render_experiment_markdown(model: ExperimentReportModel) -> str:
                      + (f" (p = {p_value:.3f})" if p_value is not None else "") + ".")
         if confirmed.get("caveat"):
             lines.append(f"_{confirmed['caveat']}_")
+        if model.comparison.power is not None:
+            lines.append(power_sentence(model.comparison.power))
         lines.append("")
 
     lines += ["## OWASP coverage", "", "| OWASP class | Arm A (confirmed/suspected) | Arm B (confirmed/suspected) |",

@@ -498,6 +498,7 @@ class ArmResultOut(BaseModel):
 class ComparisonOut(BaseModel):
     confirmed: dict                     # two_proportion(...) on the confirmed rate (the primary verdict)
     suspected_diff: float | None        # descriptive only (judge opinion, Principle II)
+    power: dict | None = None           # power_summary(...) on the confirmed rate (review finding 4)
 
 
 class ArmProgressOut(BaseModel):

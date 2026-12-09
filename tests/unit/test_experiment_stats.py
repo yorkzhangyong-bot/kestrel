@@ -1,4 +1,6 @@
 """Wilson interval + two-proportion z-test, stdlib only (feature 007). Traces 007/FR-007."""
+import pytest
+
 from kestrel.experiments import stats
 
 FEATURE = "007"
@@ -33,3 +35,50 @@ def test_two_proportion_large_sample_significant():
 def test_two_proportion_no_data():
     r = stats.two_proportion(0, 0, 1, 5)
     assert r["no_data"] is True and r["diff"] is None
+
+
+# ---- power (review finding 4): how many runs per arm a comparison needs, and what the current n can detect ----
+
+def test_the_normal_quantile_inverts_the_cdf():
+    assert stats.normal_quantile(0.975) == pytest.approx(1.959963984540054, abs=1e-9)
+    assert stats.normal_quantile(0.8) == pytest.approx(0.8416212335729143, abs=1e-9)
+    assert stats.normal_quantile(0.5) == pytest.approx(0.0, abs=1e-12)
+    for bad in (0.0, 1.0, -0.1):
+        with pytest.raises(ValueError):
+            stats.normal_quantile(bad)
+
+
+@pytest.mark.parametrize("p_a, p_b, expected", [(0.5, 0.6, 388), (0.1, 0.2, 199), (0.2, 0.3, 294)])
+def test_required_n_per_arm_matches_the_textbook_values(p_a, p_b, expected):
+    # Two-sided alpha 0.05, power 0.8, the pooled-variance normal approximation (Fleiss, without continuity).
+    assert stats.required_n_per_arm(p_a, p_b) == expected
+    assert stats.required_n_per_arm(p_b, p_a) == expected   # symmetric in the two rates
+
+
+def test_equal_rates_need_no_size_and_a_stricter_test_needs_more_runs():
+    assert stats.required_n_per_arm(0.3, 0.3) is None
+    assert stats.required_n_per_arm(0.5, 0.6, power=0.9) > stats.required_n_per_arm(0.5, 0.6)
+    assert stats.required_n_per_arm(0.5, 0.6, alpha=0.01) > stats.required_n_per_arm(0.5, 0.6)
+
+
+def test_the_minimum_detectable_increase_is_the_smallest_rise_the_runs_can_size():
+    rise = stats.minimum_detectable_increase(1 / 30, 30)   # the memory A/B: 1 confirmed of 30 per arm
+    assert rise is not None and 0.2 < rise < 0.35
+    assert stats.required_n_per_arm(1 / 30, 1 / 30 + rise) <= 30          # detectable at that rise...
+    assert stats.required_n_per_arm(1 / 30, 1 / 30 + rise - 0.01) > 30    # ...and not just below it
+    assert stats.minimum_detectable_increase(0.5, 388) == pytest.approx(0.1, abs=0.005)
+    assert stats.minimum_detectable_increase(0.2, 0) is None
+    assert stats.minimum_detectable_increase(0.99, 3) is None   # even a rise to 100% needs more runs
+
+
+def test_the_power_summary_sizes_the_observed_difference_and_names_the_detectable_one():
+    summary = stats.power_summary(1, 30, 3, 30)
+    assert summary["n_per_arm"] == 30 and summary["alpha"] == 0.05 and summary["power"] == 0.8
+    assert summary["baseline"] == pytest.approx(1 / 30) and summary["observed_diff"] == pytest.approx(2 / 30)
+    assert summary["n_for_observed"] == stats.required_n_per_arm(1 / 30, 3 / 30)
+    assert summary["min_detectable_increase"] == stats.minimum_detectable_increase(1 / 30, 30)
+    level = stats.power_summary(2, 20, 2, 20)
+    assert level["observed_diff"] == 0 and level["n_for_observed"] is None
+    assert stats.power_summary(0, 0, 1, 10) is None   # no data in an arm: nothing to size
+    uneven = stats.power_summary(1, 10, 1, 40)
+    assert uneven["n_per_arm"] == 10   # the smaller arm bounds what the comparison can detect

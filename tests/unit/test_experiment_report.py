@@ -58,3 +58,24 @@ def test_report_renders_markdown_and_html():
 
 def test_report_carries_the_small_sample_caveat():
     assert "sample" in render_experiment_markdown(_model()).lower()
+
+
+def test_report_says_what_the_comparison_can_detect():  # review finding 4
+    from kestrel.report.experiment import power_sentence
+    model = _model()
+    markdown = render_experiment_markdown(model)
+    assert model.comparison.power is not None
+    assert power_sentence(model.comparison.power) in markdown
+
+
+def test_the_power_sentence_sizes_the_observed_difference_or_says_the_arms_are_level():
+    from kestrel.report.experiment import power_sentence
+    base = {"alpha": 0.05, "power": 0.8, "n_per_arm": 30, "baseline": 1 / 30, "min_detectable_increase": 0.26}
+    sized = power_sentence({**base, "observed_diff": 2 / 30, "n_for_observed": 370})
+    assert sized.startswith("Power: with 30 runs per arm this comparison detects (80% power, alpha 0.05)")
+    assert "at least 26 percentage points over arm A's 3%" in sized and "+7 points would need about 370" in sized
+    level = power_sentence({**base, "observed_diff": 0.0, "n_for_observed": None})
+    assert level.endswith("The arms are level, so there is no observed difference to size.")
+    unreachable = power_sentence({**base, "min_detectable_increase": None, "observed_diff": 0.0,
+                                  "n_for_observed": None})
+    assert "no rise over arm A's rate, even to 100%" in unreachable
