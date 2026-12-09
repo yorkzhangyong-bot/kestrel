@@ -19,6 +19,7 @@ turns - travels as LangGraph's runtime context (`_LiveDeps` / `_ReplayDeps`, rea
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from contextlib import nullcontext
@@ -417,8 +418,9 @@ async def _live_attacker_node(state: _State, runtime: Runtime[_LiveDeps]) -> _St
                 "turn_attacker_usage": None}   # turn 1 is the library seed: no attacker-model call at all
     hints = None
     if deps.hint_provider is not None:
-        try:
-            hints = deps.hint_provider(state["conversation"])   # best-effort; a retrieval failure never fails the run
+        try:   # best-effort; a retrieval failure never fails the run. Synchronous ChromaDB work, so it runs in a
+            # worker thread, off the event loop (review finding 2).
+            hints = await asyncio.to_thread(deps.hint_provider, state["conversation"])
         except Exception:
             events.emit("memory.retrieval_failed", logging.WARNING, exc_info=True)
     try:
