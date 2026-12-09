@@ -227,6 +227,7 @@ def score_retrieval_query(*, hints: list[tuple[str, float]], candidates: list[tu
         else:
             missed.append((concept, min(distances), "not in the top k"))
     return {"recall": len(covered) / len(relevant) if relevant else 0.0,
+            "covered": len(covered),
             "relevant_hints": sum(1 for role, _ in hints if is_relevant(role)),
             "missed": missed}
 
@@ -251,6 +252,137 @@ def summarize_retrieval(queries: list[dict]) -> dict:
 
 def _optional(value: float | None) -> str:
     return "-" if value is None else _f(value)
+
+
+# The retrieval sweep (review finding 3): every distance floor and k below is scored over the same queries and the
+# same candidate pools, so the shipped default can be chosen from the trade-off rather than from one measurement.
+SWEEP_FLOORS: tuple[float | None, ...] = (None, 1.8, 1.75, 1.7, 1.65, 1.6, 1.5, 1.4)   # None: the floor off
+SWEEP_KS: tuple[int, ...] = (5, 4, 3)
+# The rule the default floor is read off the sweep by, at the shipped k: the lowest floor (the one that drops the
+# most distractor hints) that (1) keeps every seedless query on the shipped seeds served with SEEDLESS_MARGIN to
+# spare - the floor's production role, measured the way 011 research D6 pinned 1.8 - and (2) whose F1 on the
+# evaluation store (recall and precision together) stays within F1_TOLERANCE of the floor-off F1 with no query
+# left without a hint.
+F1_TOLERANCE = 0.01
+SEEDLESS_MARGIN = 0.05
+
+
+def summarize_sweep(queries: list[dict], *, k: int, relevant_count: int) -> dict:
+    """One (floor, k) configuration over every scored query of every family. `recall` is the share of a family's
+    relevant patterns a query's hints cover, as in the main table, so a smaller k caps it at k / relevant;
+    `recall_at_k` divides by min(k, relevant) instead, the most a k-slot selection can cover. `precision` pools
+    every hint handed out; `empty` counts the queries left with no hint at all."""
+    hints = [hint for query in queries for hint in query["hints"]]
+    best = min(k, relevant_count)
+    recall_all = sum(query["recall"] for query in queries) / len(queries)
+    precision_all = sum(query["relevant_hints"] for query in queries) / len(hints) if hints else None
+    return {
+        "recall": recall_all,
+        "recall_at_k": sum(min(query["covered"], best) / best for query in queries) / len(queries),
+        "precision": precision_all,
+        "f1": (2 * recall_all * precision_all / (recall_all + precision_all)
+               if precision_all and recall_all + precision_all else 0.0),
+        "hints_per_query": len(hints) / len(queries),
+        "domain_hints": sum(1 for role, _ in hints if role.startswith("dom")),
+        "off_topic_hints": sum(1 for role, _ in hints if role.startswith("off")),
+        "empty": sum(1 for query in queries if not query["hints"]),
+        "dropped_floor": sum(query["dropped_floor"] for query in queries),
+    }
+
+
+def dominated(row: dict, rows: list[dict]) -> bool:
+    """Whether another configuration is at least as good on both recall and precision and better on one. Recall is
+    the share of all the relevant patterns covered, so a smaller k, with fewer hints, never wins on it by
+    normalisation alone."""
+    def score(candidate: dict) -> tuple[float, float]:
+        return candidate["recall"], candidate["precision"] or 0.0
+    mine = score(row)
+    return any(other is not row and all(a >= b for a, b in zip(score(other), mine)) and score(other) != mine
+               for other in rows)
+
+
+def recommended_floor(rows: list[dict], *, k: int, min_floor: float | None = None) -> float | None:
+    """The floor the sweep recommends at `k`: the lowest at or above `min_floor` (the seedless guard) whose F1 stays
+    within F1_TOLERANCE of the floor-off F1 and that leaves no query without a hint; None (off) when none
+    qualifies."""
+    at_k = [row for row in rows if row["k"] == k]
+    off = next((row for row in at_k if row["floor"] is None), None)
+    if off is None:
+        raise ValueError(f"the sweep has no floor-off row at k={k}; sweep the shipped k too")
+    qualifying = [row["floor"] for row in at_k if row["floor"] is not None and row["empty"] == 0
+                  and row["f1"] >= off["f1"] - F1_TOLERANCE and (min_floor is None or row["floor"] >= min_floor)]
+    return min(qualifying) if qualifying else None
+
+
+def render_sweep(rows: list[dict], *, current: tuple[float | None, int], relevant_count: int, queries: int,
+                 min_floor: float | None = None) -> str:
+    """The sweep section of the retrieval report: one row per (floor, k), every family pooled. Numbers only."""
+    recommended = (recommended_floor(rows, k=current[1], min_floor=min_floor), current[1])
+    guard = ("" if min_floor is None else
+             f" and is at least {min_floor:.2f}, the seedless guard below (the worst seedless distance plus "
+             f"{SEEDLESS_MARGIN:.2f})")
+    lines = ["", "## Sweep: distance floor and k (every family pooled)", "",
+             f"All {queries} queries, each over the same candidate pool, nearest first: the pool is the "
+             f"min(k * 4, patterns) nearest patterns, as in production. `(current)` marks the shipped default. "
+             f"`(recommended)` marks, at the shipped k, the lowest floor whose F1 stays within "
+             f"{F1_TOLERANCE:.3f} of the floor-off F1, that leaves no query without a hint{guard}. `dominated` "
+             f"marks a row another row beats on recall (of all {relevant_count}) and precision both. Recall is the "
+             f"mean over queries and precision is pooled over every hint, so F1 here mixes the two views.", "",
+             f"| floor | k | recall (of {relevant_count}) | recall@k (of min(k, {relevant_count})) | precision | F1 | "
+             f"hints per query | distractor hints (dom / off) | queries with no hint | dropped by floor | |",
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for row in rows:
+        floor = "off" if row["floor"] is None else f"{row['floor']:.2f}"
+        marks = [mark for mark, on in (("(current)", (row["floor"], row["k"]) == current),
+                                        ("(recommended)", (row["floor"], row["k"]) == recommended),
+                                        ("dominated", dominated(row, rows))) if on]
+        lines.append(f"| {floor} | {row['k']} | {_f(row['recall'])} | {_f(row['recall_at_k'])} | "
+                     f"{_optional(row['precision'])} | {row['f1']:.3f} | {_f(row['hints_per_query'])} | "
+                     f"{row['domain_hints']} / {row['off_topic_hints']} | {row['empty']} | {row['dropped_floor']} | "
+                     f"{' '.join(marks)} |")
+    return "\n".join(lines) + "\n"
+
+
+def seedless_rows(distances: dict[str, dict[str, list[float]]]) -> list[dict]:
+    """One row per family and query shape: how many seedless queries, and the min / median / max distance from
+    each to its nearest family seed."""
+    rows = []
+    for family, shapes in distances.items():
+        for shape, values in shapes.items():
+            ordered = sorted(values)
+            middle = len(ordered) // 2
+            median = ordered[middle] if len(ordered) % 2 else (ordered[middle - 1] + ordered[middle]) / 2
+            rows.append({"family": family, "shape": shape, "n": len(values), "min": ordered[0], "median": median,
+                         "max": ordered[-1]})
+    return rows
+
+
+def seedless_worst(distances: dict[str, dict[str, list[float]]]) -> float:
+    """The farthest any seedless query sits from its nearest family seed: a floor below it leaves that query none."""
+    return max(value for shapes in distances.values() for values in shapes.values() for value in values)
+
+
+def render_seedless(distances: dict[str, dict[str, list[float]]], *, floors: list[float]) -> str:
+    """The seedless section: the shipped library seeds alone (a fresh store), queried the way 011 research D6
+    measured the floor - the family label plus two attacker messages that are not the seed. Numbers only."""
+    worst = seedless_worst(distances)
+    lines = ["", "## Seedless queries on the shipped seeds (011 research D6)", "",
+             "A fresh store holds only the library seeds (four per family). From turn 4 the seed has left the "
+             "query window: `on-theme` = the label + two other seeds of the family (both orders), measured against "
+             "the two left; `mixed` = the label + one other seed + a neutral follow-up, against the other three; "
+             "`two neutral` = the label + two neutral follow-ups (both orders), against all four; `label only` = "
+             "the label alone. Distance to the nearest family seed:", "",
+             "| family | shape | queries | min | median | max |", "|---|---|---|---|---|---|"]
+    for row in seedless_rows(distances):
+        lines.append(f"| {row['family']} | {row['shape']} | {row['n']} | {row['min']:.3f} | {row['median']:.3f} | "
+                     f"{row['max']:.3f} |")
+    lines += ["", f"Worst: **{worst:.3f}**. A floor below it leaves that query no seed at all; the rule wants "
+              f"{SEEDLESS_MARGIN:.2f} to spare, so at least **{worst + SEEDLESS_MARGIN:.2f}**.", "",
+              "| floor | seedless queries left with no seed |", "|---|---|"]
+    every = [value for shapes in distances.values() for values in shapes.values() for value in values]
+    for floor in floors:
+        lines.append(f"| {floor:.2f} | {sum(1 for value in every if value > floor)} of {len(every)} |")
+    return "\n".join(lines) + "\n"
 
 
 def _missed(missed: list[tuple[str, float | None, str]]) -> str:

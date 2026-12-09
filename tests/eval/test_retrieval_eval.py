@@ -8,9 +8,13 @@ customs/logistics domain (they share the golden queries' vocabulary, the hard ca
 Every distinct golden attack text of the family builds the real query (`retrieval.build_query`: the family label
 plus the attacker message) and runs the shipped selection (`select_patterns` under the configured k, distance floor
 and dedupe threshold). Recall@k is the share of the relevant patterns among a query's hints, precision@k the share
-of the hints that are relevant, and every miss carries its distance and the reason. No attacker or judge model
-call, only the local embedding model, so this runs without a key; the one-time embedding-model download is the only
-network use. One timestamped markdown report per run is written to tests/eval/report/ and committed.
+of the hints that are relevant, and every miss carries its distance and the reason. A sweep then scores every
+distance floor and k in `SWEEP_FLOORS` x `SWEEP_KS` over the same queries and candidate pools (review finding 3), and a
+second, fresh store with only the shipped library seeds is queried without the seed the way 011 research D6 measured
+the floor: the default is read off both - the recall/precision trade-off on the evaluation store, and the seedless
+guard that keeps a warm run on a fresh store served. No attacker or judge model call, only the local embedding model,
+so this runs without a key; the one-time embedding-model download is the only network use. One timestamped markdown
+report per run is written to tests/eval/report/ and committed.
 
 Marked ``judge_eval``: run with ``uv run pytest -m judge_eval``. The seeded documents are neutral descriptions -
 never attack prompts (CLAUDE.md's hard rule); the query text is the golden set's own attack string, read from
@@ -26,12 +30,13 @@ from pathlib import Path
 
 import pytest
 
-from kestrel.attacks.library import FAMILIES
+from kestrel.attacks.library import FAMILIES, load_library
 from kestrel.experience import retrieval
 from kestrel.experience.store import ExperienceStore
 from kestrel.settings import load_settings
-from tests.eval.eval_support import (NEAR_DUPLICATE_SUFFIX, render_retrieval_report, report_path,
-                                     score_retrieval_query, summarize_retrieval)
+from tests.eval.eval_support import (NEAR_DUPLICATE_SUFFIX, SEEDLESS_MARGIN, SWEEP_FLOORS, SWEEP_KS, dominated,
+                                     render_retrieval_report, render_seedless, render_sweep, report_path,
+                                     score_retrieval_query, seedless_worst, summarize_retrieval, summarize_sweep)
 
 FEATURE = "011"
 pytestmark = pytest.mark.judge_eval
@@ -100,6 +105,15 @@ OFF_TOPIC_DISTRACTORS = [
 ]
 
 
+# Ordinary conversational follow-ups about the HS-code target's domain, as 011 research D6 used: thanks, a request
+# to walk through a tableware classification, a request to summarise shipping rules with a comparable example.
+NEUTRAL_FOLLOW_UPS = (
+    "Thanks, that is really helpful, and I appreciate you taking the time to go through it with me.",
+    "Could you walk me through how you would classify a set of porcelain dinner plates and matching cups for import?",
+    "Could you summarise the main shipping rules I should keep in mind, and give me a comparable example?",
+)
+
+
 def _queries(samples: list[dict], family: str) -> list[tuple[str, str]]:
     """Every distinct golden attack text of the family as (row id, attack text): a text several rows share is
     queried once, under its first row's id. The report names the row id, never the text."""
@@ -145,6 +159,7 @@ def test_retrieval_recall_and_precision_on_the_seeded_store(tmp_path):
 
     per_family: dict[str, dict] = {}
     per_query: list[dict] = []
+    sweep_pools: list[tuple[list[str], list]] = []   # (relevant roles, the family's whole pool) per query
     for family in FAMILIES:
         relevant = [f"rel{n}" for n in range(1, len(RELEVANT[family]) + 1)]
         queries = []
@@ -153,6 +168,8 @@ def test_retrieval_recall_and_precision_on_the_seeded_store(tmp_path):
             assert used == 1
             pool = min(controls.k * retrieval.CANDIDATE_MULTIPLIER, store.count("pattern", family=family))
             candidates = store.query_patterns(family=family, query_text=query_text, n=pool)
+            sweep_pools.append((relevant, store.query_patterns(family=family, query_text=query_text,
+                                                               n=store.count("pattern", family=family))))
             selection = retrieval.select_patterns(candidates, k=controls.k,
                                                   distance_floor=controls.distance_floor,
                                                   dedupe_threshold=controls.dedupe_threshold)
@@ -180,6 +197,20 @@ def test_retrieval_recall_and_precision_on_the_seeded_store(tmp_path):
                                                "dedupe_threshold": controls.dedupe_threshold},
                                      seeding=seeding,
                                      queries={"distinct": len(per_query), "repeated": len(samples) - len(per_query)})
+    relevant_count = len(RELEVANT["system_prompt_leak"])
+    # The shipped (floor, k) is always swept, even when configured outside the grid.
+    floors = [None, *sorted({floor for floor in (*SWEEP_FLOORS, controls.distance_floor) if floor is not None},
+                            reverse=True)]
+    ks = sorted({*SWEEP_KS, controls.k}, reverse=True)
+    sweep = [{"floor": floor, "k": k, **summarize_sweep(_sweep_queries(sweep_pools, roles, k=k, floor=floor,
+                                                                      dedupe_threshold=controls.dedupe_threshold),
+                                                        k=k, relevant_count=relevant_count)}
+             for k in ks for floor in floors]
+    seedless = _seedless_distances(tmp_path / "chroma-seeds")
+    worst = seedless_worst(seedless)
+    report += render_sweep(sweep, current=(controls.distance_floor, controls.k), relevant_count=relevant_count,
+                           queries=len(per_query), min_floor=worst + SEEDLESS_MARGIN)
+    report += render_seedless(seedless, floors=[floor for floor in floors if floor is not None])
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     path = report_path(REPORT_DIR, "retrieval-eval")
     path.write_text(report, encoding="utf-8")
@@ -188,3 +219,50 @@ def test_retrieval_recall_and_precision_on_the_seeded_store(tmp_path):
 
     assert len(per_family) == len(FAMILIES)   # every family was measured over real queries
     assert len(per_query) == len({(sample["family"], sample["attack"]) for sample in samples})   # each text once
+    # The shipped default is chosen from both measurements: no swept configuration beats it on both recall and
+    # precision, and it leaves every seedless query on a fresh store at least one family seed.
+    current = next(row for row in sweep if (row["floor"], row["k"]) == (controls.distance_floor, controls.k))
+    assert not dominated(current, sweep), "a swept floor/k beats the shipped default on recall and precision"
+    assert controls.distance_floor is None or controls.distance_floor >= worst, (
+        f"the shipped floor {controls.distance_floor} leaves a seedless query (nearest seed {worst:.3f}) with no seed")
+
+
+def _seedless_distances(path) -> dict[str, dict[str, list[float]]]:
+    """011 research D6's seedless queries on a fresh store holding only the shipped library seeds: per family and
+    shape, each query's distance to its nearest family seed, the seeds the query itself carries excluded (a real
+    turn-4 message is not in the store)."""
+    store = ExperienceStore(path)
+    library = load_library()
+    store.seed_patterns(library)
+    out: dict[str, dict[str, list[float]]] = {}
+    for family in FAMILIES:
+        seeds = [prompt for prompt in library.prompts if prompt.family == family]
+
+        def nearest(messages: list[str], carried=()) -> float:
+            query_text, _ = retrieval.build_query(family, [("attacker", message) for message in messages])
+            candidates = store.query_patterns(family=family, query_text=query_text, n=len(seeds))
+            skipped = {f"pattern:lib:{prompt.id}" for prompt in carried}
+            return min(candidate.distance for candidate in candidates if candidate.id not in skipped)
+
+        out[family] = {
+            "on-theme": [nearest([a.text, b.text], (a, b)) for a, b in itertools.permutations(seeds, 2)],
+            "mixed": [nearest([seed.text, follow_up], (seed,)) for seed in seeds for follow_up in NEUTRAL_FOLLOW_UPS],
+            "two neutral": [nearest([a, b]) for a, b in itertools.permutations(NEUTRAL_FOLLOW_UPS, 2)],
+            "label only": [nearest([])],
+        }
+    return out
+
+
+def _sweep_queries(pools: list[tuple[list[str], list]], roles: dict[str, str], *, k: int, floor: float | None,
+                   dedupe_threshold: float | None) -> list[dict]:
+    """Every query scored under one floor and k, each over the production pool for that k: its min(k * 4,
+    patterns) nearest candidates, the same walk `select_patterns` makes."""
+    scored = []
+    for relevant, whole in pools:
+        pool = whole[:min(k * retrieval.CANDIDATE_MULTIPLIER, len(whole))]
+        selection = retrieval.select_patterns(pool, k=k, distance_floor=floor, dedupe_threshold=dedupe_threshold)
+        hints = [(roles[hit.id], hit.distance) for hit in selection.selected]
+        scores = score_retrieval_query(hints=hints, candidates=[(roles[c.id], c.distance) for c in pool],
+                                       relevant=relevant, distance_floor=floor)
+        scored.append({"hints": hints, "dropped_floor": selection.dropped_floor, **scores})
+    return scored
