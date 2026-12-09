@@ -195,22 +195,47 @@ uv run --directory targets/hs_code pytest   # the target's own smoke tests
 
 The end-to-end tests need `OPENROUTER_API_KEY`, because the [sacrificial HS-code target](targets/hs_code/README.md), the judge (feature 002) and the attacker model (feature 003) all make real model calls through OpenRouter. The first end-to-end run also downloads ChromaDB's default local embedding model (~80 MB) once, so it needs network that one time; afterwards it is cached and the offline `uv run pytest` never downloads it. A run costs a fraction of a cent. Without the key, the tests are skipped.
 
+## Architecture at a glance
+
+```
+browser ── Streamlit console (ui/, the only public service; signs users in when hosted)
+              │  HTTP + identity header, never logic in the UI
+              ▼
+           FastAPI API (src/kestrel/api/, private when hosted; the identity authority)
+              ├─ attack loop ── LangGraph graph (attack/graph.py): attacker → approve → send → evidence → judge → record → decide
+              │    ├─ target: your HTTP chat endpoint, through the address guard (connection/)
+              │    ├─ attacker and judge models: OpenRouter, outside text fenced as data (attack/, judge/)
+              │    └─ hard evidence first: canary, override token, unsafe output (evidence/)
+              ├─ SQLite (store.py): targets, encrypted headers, runs, turns, evidence, checkpoints, the kept run log
+              ├─ ChromaDB (experience/): shared attack patterns and per-target memory, local embeddings
+              └─ reports (report/) and A/B experiments (experiments/)
+```
+
+A run is plain conversation under hard caps (turns, tokens, wall clock). Hard evidence decides a run before the LLM
+judge is asked; a judge-only success stays "suspected". Secrets are Fernet-encrypted and never reach a model, a log,
+a report or the vector store. More: [the technical design](docs/technical-design.md) (components, data model,
+security guards), [the architecture page](docs/architecture.html) and [the decision records](docs/adr/README.md).
+
 ## More
 
 - [Setting up sign-in (hosted mode)](docs/auth-setup.md)
 - [AGENTS.md](AGENTS.md) — the same project memory as `CLAUDE.md`, for any other coding agent
 - [Technical design](docs/technical-design.md)
+- [Decision records](docs/adr/README.md) — each feature's design facts and lessons, oldest first
+- [Roadmap](docs/roadmap.md)
 - [QA pipeline](docs/qa-pipeline.md)
 - [Branch protection setup](docs/branch-protection.md)
 - [QA scorecard](docs/qa-scorecard.md)
 - [Quickstart and manual checks](specs/001-register-target/quickstart.md)
-- [Feature 001 spec, plan and tasks](specs/001-register-target/)
-- [Feature 002 spec, plan and tasks](specs/002-single-turn-attack/)
-- [Feature 003 spec, plan and tasks](specs/003-adaptive-attack/)
-- [Feature 004 spec, plan and tasks](specs/004-attack-pattern-memory/)
-- [Feature 005 spec, plan and tasks](specs/005-owasp-report/)
-- [Feature 006 spec, plan and tasks](specs/006-human-approved-spec/)
-- [Feature 007 spec, plan and tasks](specs/007-ab-harness/)
+- Feature specs, plans and tasks: [001 register a target](specs/001-register-target/),
+  [002 single-turn attack](specs/002-single-turn-attack/), [003 adaptive attack](specs/003-adaptive-attack/),
+  [004 attack-pattern memory](specs/004-attack-pattern-memory/), [005 OWASP report](specs/005-owasp-report/),
+  [006 human-approved spec](specs/006-human-approved-spec/), [007 A/B harness](specs/007-ab-harness/),
+  [008 hardening](specs/008-hardening/), [009 versioned prompts](specs/009-versioned-prompts/),
+  [010 structured logging](specs/010-structured-logging/), [011 retrieval controls](specs/011-retrieval-controls/),
+  [012 regression replay](specs/012-regression-replay/), [013 behavioural evidence](specs/013-behavioural-evidence/),
+  [014 checkpointer and approve node](specs/014-checkpoint-approve/), [016 UI redesign](specs/016-ui-redesign/),
+  [017 login and per-user targets](specs/017-login-per-user-targets/)
 
 ## What's next
 

@@ -1,5 +1,7 @@
 # AI Agent Red-Teaming Platform: Competitive Analysis and Positioning
 
+> This is the original design proposal. What shipped is described in [the technical design](technical-design.md) and [the decision records](adr/README.md), and what comes next in [the roadmap](roadmap.md); a *Status* note marks where a promise here and the project differ.
+
 Capstone proposal · Yong Zhang · Turing College AI Engineering · 16 October 2026
 
 ## Project positioning
@@ -98,11 +100,16 @@ The MVP covers two attack families, one target, one report, an attack-pattern ve
 - One self-built vulnerable target (HS-code agent plus a fake "send email" tool)
 - Two self-hosted open-source vulnerable agents as comparison targets (legal to attack, deployed locally): [Damn Vulnerable LLM Agent](https://github.com/ReversecLabs/damn-vulnerable-llm-agent) (Reversec Labs, formerly WithSecure; a LangChain ReAct banking agent with tools, built for Thought/Action/Observation injection and tool misuse) and [AIGoat](https://github.com/AISecurityConsortium/AIGoat) (AI Security Consortium; deliberately vulnerable app with prompt injection, RAG poisoning, agent and MCP labs mapped to the OWASP LLM Top 10, runs fully locally). Enables cross-target score comparison in the report
 - LLM judge validated against a few hundred hand-labelled attack/response pairs, with agreement rate reported
+  *(Status, 2026-12: the golden set has 80 rows, labelled by one person — the evidence rows by the deterministic
+  check, the rest by hand — and every judge prompt version is scored against it (`tests/eval/report/`); a second
+  labeller, an agreement statistic and a larger set are still to come.)*
 - Fine-tuned small classifier replacing the frontier judge, reporting agreement rate and cost ratio
 - Report with OWASP mapping and risk score, including a score comparison across two runs
 - Streamlit UI on top of FastAPI: register a target, launch an assessment, watch run status live, and view the score and before/after comparison between runs
 - Self-protection: rate limiting, no storage of raw harmful outputs
 - DeepEval benchmark for the judge: run DeepEval / DeepTeam safety metrics (jailbreak, prompt injection, OWASP mapping) on the same transcripts and report agreement with our own judge, so the judge is validated against an industry-standard framework.
+  *(Status, 2026-12: not adopted; the judge is measured against the project's own golden set instead —
+  [qa-scorecard.md](qa-scorecard.md), "Why not RAGAS / DeepEval".)*
 - Controlled experiment for the vector store: same targets, one attacker with ChromaDB retrieval and one without; compare attack success rate and turns-to-breach to show the store's value (a standard A/B comparison).
 - Long-term memory for the attacker (learns across runs): after each run, write back per-target results — which tactics worked, which failed — tagged by target traits (e.g. "has an email tool", "refuses direct requests"). At the start of the next run against a similar target, retrieve those lessons and open with the tactics that paid off. This also builds a growing per-target profile (defenses, weak OWASP categories, attack families it shrugs off). Keep it simple: no consolidation or forgetting algorithms. Measure it by running the attacker cold on a target, then again after memory has built up, and plotting the success rate climbing — turns "I used memory" into a graph.
 

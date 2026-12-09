@@ -1,8 +1,9 @@
 # Kestrel — project memory for coding agents
 
 This file mirrors `CLAUDE.md` (Claude Code's own instructions file) for any other coding agent that reads
-`AGENTS.md` instead. It covers the essentials; `CLAUDE.md` has the full detail — every gotcha, command and
-feature's learned notes — and is worth reading too. If the two ever disagree, `CLAUDE.md` is authoritative.
+`AGENTS.md` instead. It covers the essentials; `CLAUDE.md` has the full detail — every gotcha and command, and the
+index of the decision records under `docs/adr/`, which hold each feature's learned notes — and is worth reading too.
+If the two ever disagree, `CLAUDE.md` is authoritative.
 
 Autonomous red-teaming agent for tool-using AI agents: register an HTTP chat target you own, pick an attack
 family, and Kestrel runs single-turn or adaptive multi-turn attacks, judges them (hard evidence first), learns
@@ -60,6 +61,6 @@ is approved by a human before implementation begins; the **implementation pull r
 - Commit/push only when asked.
 
 ## More
-`CLAUDE.md` for every gotcha, command and feature's learned notes; `docs/technical-design.md`,
+`CLAUDE.md` for every gotcha and command, `docs/adr/` for each feature's learned notes; `docs/technical-design.md`,
 `docs/qa-pipeline.md`, `docs/qa-scorecard.md`, `docs/branch-protection.md` and each feature's `specs/<nnn>-*/`
 for full detail.
