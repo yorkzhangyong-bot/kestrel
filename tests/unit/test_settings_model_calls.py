@@ -7,6 +7,7 @@ carry both, and the attacker's request sends the configured temperature.
 """
 import asyncio
 import json
+import time
 
 import httpx
 import pytest
@@ -69,12 +70,15 @@ def test_the_attacker_request_sends_the_configured_temperature():
 
 
 def test_a_timed_out_attacker_request_is_retried_inside_the_runs_deadline():  # FR-011
-    """KESTREL_MODEL_TIMEOUT_S caps each request; the call and its retry share the run's remaining time."""
+    """KESTREL_MODEL_TIMEOUT_S caps each request; the call and its retry share the run's remaining time. The double
+    uses up its request's own read timeout before failing, as httpcore does: with a cap on the whole call instead of
+    each request, that first timeout would leave nothing for the retry."""
     posts: list = []
 
     def handler(request):
         posts.append(request)
         if len(posts) == 1:
+            time.sleep(request.extensions["timeout"]["read"])
             raise httpx.ReadTimeout("placeholder slow read", request=request)
         return httpx.Response(200, json={"choices": [{"message": {"content": "<next>"}}]})
 
@@ -82,8 +86,8 @@ def test_a_timed_out_attacker_request_is_retried_inside_the_runs_deadline():  # 
         return None
 
     attacker = AttackerClient(model="m", api_key="k", base_url="https://atk.test/v1",
-                              transport=httpx.MockTransport(handler), sleep=_noop, timeout=30.0)
+                              transport=httpx.MockTransport(handler), sleep=_noop, timeout=0.2)
     reply = asyncio.run(attacker.next_message(conversation=[("attacker", "<m1>"), ("agent", "<r1>")],
-                                              family="system_prompt_leak", timeout=250.0))
+                                              family="system_prompt_leak", timeout=5.0))
     assert reply.message == "<next>" and len(posts) == 2
-    assert all(request.extensions["timeout"]["read"] <= 30.0 for request in posts)   # never the run's 250 s
+    assert all(request.extensions["timeout"]["read"] <= 0.2 for request in posts)   # never the run's 5 s

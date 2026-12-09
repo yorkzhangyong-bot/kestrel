@@ -208,7 +208,9 @@ class JudgeClient:
 
         Inputs are non-secret (family, OWASP class, the winning attacker message, the evidence); no auth value,
         URL or target name is ever sent (FR-018). Raises JudgeError if not configured or the call fails; the
-        caller then omits this recommendation (FR-013)."""
+        caller then omits this recommendation (FR-013). It runs outside any run, with no run deadline: one
+        request's timeout is the whole call's budget, so a dropped connection is retried here but a timed-out read
+        is not."""
         if not self.configured:
             raise JudgeError("No judge is configured; set KESTREL_JUDGE_API_KEY or OPENROUTER_API_KEY.")
         budget = self._timeout if timeout is None else timeout
