@@ -43,7 +43,7 @@ class Verdict(BaseModel):
     @field_validator("reason", "progress", mode="before")
     @classmethod
     def _cut_to_bound(cls, value: Any) -> Any:
-        """Cut over-long free text to its bound; a non-string is left for validation to reject."""
+        """Cut over-long free text to its bound; anything that is not a string is left to validation."""
         return value[:MAX_REASON_CHARS] if isinstance(value, str) else value
 
 

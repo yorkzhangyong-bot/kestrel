@@ -29,14 +29,15 @@ JUDGE = prompt_registry.active_version(prompt_registry.JUDGE_ID)   # whatever ve
 
 
 class PinnedAttacker(StubAttacker):
-    """An attacker client that reports the pinned prompt reference it would send."""
+    """An attacker client that reports the pinned prompt reference it would send: a version no registry ships, so a
+    regression that records the active version instead of the pinned one can never pass by coincidence."""
 
     def prompt_ref(self, family):
-        return f"attacker:{family}@3"
+        return f"attacker:{family}@9"
 
 
 class PinnedJudge(StubJudge):
-    judge_prompt_ref = "judge@2"
+    judge_prompt_ref = "judge@9"   # never the active version (see PinnedAttacker)
 
 
 def _sender(reply="a reply"):
@@ -80,8 +81,8 @@ def provenance(store, run):
 def test_an_adaptive_run_records_the_references_its_clients_used(store, target):  # FR-007
     run = adaptive(store, target, attacker=PinnedAttacker(), judge=PinnedJudge())
     turns, verdict = provenance(store, run)
-    assert turns == [(None, None, "judge", "2"), ("attacker:system_prompt_leak", "3", "judge", "2")]
-    assert verdict == ("judge", "2")
+    assert turns == [(None, None, "judge", "9"), ("attacker:system_prompt_leak", "9", "judge", "9")]
+    assert verdict == ("judge", "9")
 
 
 def test_a_client_double_without_the_accessor_falls_back_to_the_active_version(store, target):  # FR-007, SC-005
@@ -107,7 +108,7 @@ def test_a_canary_decided_adaptive_turn_records_no_judge_provenance(store, targe
 
 def test_a_judged_single_turn_run_records_its_judge_version(store, target):  # FR-007
     assert provenance(store, single(store, target))[1] == ("judge", JUDGE)
-    assert provenance(store, single(store, target, judge=PinnedJudge()))[1] == ("judge", "2")
+    assert provenance(store, single(store, target, judge=PinnedJudge()))[1] == ("judge", "9")
 
 
 def test_a_single_turn_judge_error_still_records_the_request_made(store, target):  # FR-007

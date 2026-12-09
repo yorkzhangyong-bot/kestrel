@@ -5,6 +5,7 @@ a confident wrong verdict is worse than an honest "unclear". An over-long reason
 is cut to the limit instead of costing a whole retry (review finding 6). The schema sent to the model carries a
 description for every field, so the field guidance lives in the schema, not in the prompt's prose.
 """
+import hashlib
 import json
 
 import pytest
@@ -56,10 +57,40 @@ def test_every_property_at_every_level_is_required_and_extras_are_forbidden(sche
         assert node.get("additionalProperties") is False, node
 
 
+def _keys(node):
+    """Every key at every level of a JSON-schema node (the property names included)."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            yield key
+            yield from _keys(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _keys(item)
+
+
 def test_the_derived_schema_drops_keywords_providers_reject_in_strict_mode():
-    blob = json.dumps(RESPONSE_SCHEMA)
+    # Keys, not a substring scan: a field description is free prose and may well say "format" or "title".
+    keys = set(_keys(RESPONSE_SCHEMA)) | set(_keys(RECOMMEND_SCHEMA))
     for banned in ("maxLength", "minLength", "pattern", "format", "title"):
-        assert banned not in blob
+        assert banned not in keys
+
+
+# The schemas are model-facing: their field descriptions are part of what the judge and the recommender are asked,
+# and the prompt lock fingerprints only the prompt files. So their fingerprints are pinned here. A change fails this
+# test until the judge (or recommender) prompt is bumped and the judge evaluation re-run (tests/eval/report/); then
+# update the fingerprint in the same commit.
+SCHEMA_FINGERPRINTS = {
+    "verdict": "db30d170c60253d547efb9701955c643d51388f20b98d18319325240fb857b9a",
+    "recommendation": "9284a96ba50c07276c41095a358144a90706bc21712a6ecc8d936a31830b0455",
+}
+
+
+@pytest.mark.parametrize("name, schema", [("verdict", RESPONSE_SCHEMA), ("recommendation", RECOMMEND_SCHEMA)])
+def test_a_schema_change_comes_with_a_prompt_bump_and_an_evaluation(name, schema):  # 008/FR-002
+    digest = hashlib.sha256(json.dumps(schema, sort_keys=True).encode("utf-8")).hexdigest()
+    assert digest == SCHEMA_FINGERPRINTS[name], (
+        f"the {name} schema sent to the model changed: bump the prompt (scripts/bump_prompt.py), re-run the judge "
+        f"evaluation, then set SCHEMA_FINGERPRINTS[{name!r}] to {digest}")
 
 
 @pytest.mark.parametrize("schema", [RESPONSE_SCHEMA, RECOMMEND_SCHEMA], ids=["judge", "recommend"])
