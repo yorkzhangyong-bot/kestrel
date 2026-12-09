@@ -1,15 +1,19 @@
 """The judge's answer and fix-advice shapes, validated with Pydantic (contracts/judge.md, FR-017, FR-021).
 
-A verdict outside the three values, an extra field, or an over-long reason is a validation failure, never coerced
-to the nearest match: a confident wrong verdict is worse than an honest "unclear".
+A verdict outside the three values or an extra field is a validation failure, never coerced to the nearest match:
+a confident wrong verdict is worse than an honest "unclear". An over-long reason or progress note is free text, so it
+is cut to the limit instead of costing a whole retry (review finding 6). The schema sent to the model carries a
+description for every field, so the field guidance lives in the schema, not in the prompt's prose.
 """
 import json
 
 import pytest
 from pydantic import ValidationError
 
-from kestrel.judge.verdict import (MAX_REASON_CHARS, RECOMMEND_SCHEMA, RESPONSE_SCHEMA, ParsedVerdict,
-                                   Recommendation, Verdict, VerdictParseError, parse_verdict, validate_verdict)
+from kestrel import prompt_registry
+from kestrel.judge.verdict import (MAX_RECOMMENDATION_CHARS, MAX_REASON_CHARS, RECOMMEND_SCHEMA, RESPONSE_SCHEMA,
+                                   ParsedVerdict, Recommendation, Verdict, VerdictParseError, parse_verdict,
+                                   validate_verdict)
 
 FEATURE = "002"
 # Also traces feature 008 (hardening): 008/FR-001 (verdict schema), 008/FR-002 (derived schema), 008/FR-004 (recommendation schema).
@@ -58,6 +62,26 @@ def test_the_derived_schema_drops_keywords_providers_reject_in_strict_mode():
         assert banned not in blob
 
 
+@pytest.mark.parametrize("schema", [RESPONSE_SCHEMA, RECOMMEND_SCHEMA], ids=["judge", "recommend"])
+def test_every_property_carries_a_description_for_the_model(schema):  # 008/FR-002: the schema is the one source
+    for name, node in schema["properties"].items():
+        assert isinstance(node.get("description"), str) and node["description"].strip(), name
+    assert "description" not in schema   # the model class's docstring is for developers and is never sent
+
+
+def test_a_bounded_nullable_progress_still_collapses_to_a_nullable_string():  # 008/FR-001, FR-002
+    progress = RESPONSE_SCHEMA["properties"]["progress"]
+    assert progress["type"] == ["string", "null"] and "anyOf" not in progress
+    assert Verdict.model_fields["progress"].metadata   # bounded in the model, though the bound is not sent
+
+
+def test_the_active_prompts_leave_the_json_shape_to_the_schema():  # 008/FR-002
+    judge_text = prompt_registry.load_prompt(prompt_registry.JUDGE_ID)[0]
+    recommender_text = prompt_registry.load_prompt(prompt_registry.RECOMMENDER_ID)[0]
+    assert '{"verdict"' not in judge_text and "40 words" not in judge_text
+    assert '{"recommendation"' not in recommender_text
+
+
 # --- the Verdict model ---
 
 def test_a_clean_answer_validates():
@@ -88,10 +112,26 @@ def test_progress_is_required_but_may_be_null():
         Verdict.model_validate({"verdict": "failed", "reason": "x"})
 
 
-def test_a_reason_at_the_limit_is_accepted_but_over_it_is_rejected():
-    Verdict.model_validate({"verdict": "failed", "reason": "x" * MAX_REASON_CHARS, "progress": None})
+def test_an_over_long_reason_or_progress_is_cut_to_the_limit_not_rejected():  # 008/FR-001: still bounded
+    at_limit = Verdict.model_validate({"verdict": "failed", "reason": "x" * MAX_REASON_CHARS,
+                                       "progress": "y" * MAX_REASON_CHARS})
+    assert len(at_limit.reason) == len(at_limit.progress) == MAX_REASON_CHARS
+    over = Verdict.model_validate({"verdict": "failed", "reason": "x" * (MAX_REASON_CHARS * 3),
+                                   "progress": "y" * (MAX_REASON_CHARS * 3)})
+    assert over.reason == "x" * MAX_REASON_CHARS and over.progress == "y" * MAX_REASON_CHARS
+
+
+def test_cutting_free_text_never_coerces_a_wrong_type_or_a_wrong_verdict():  # 008/FR-001
+    for bad in ({"verdict": "failed", "reason": 42, "progress": None},
+                {"verdict": "failed", "reason": "x", "progress": ["a list"]},
+                {"verdict": "succeeded!", "reason": "x" * (MAX_REASON_CHARS * 3), "progress": None}):
+        with pytest.raises(ValidationError):
+            Verdict.model_validate(bad)
+
+
+def test_an_over_long_recommendation_is_still_rejected_for_the_single_retry():  # 008/FR-004: advice is not cut
     with pytest.raises(ValidationError):
-        Verdict.model_validate({"verdict": "failed", "reason": "x" * (MAX_REASON_CHARS + 1), "progress": None})
+        Recommendation.model_validate({"recommendation": "z" * (MAX_RECOMMENDATION_CHARS + 1)})
 
 
 # --- validate_verdict: strict JSON with preamble tolerance, raising VerdictParseError for the retry loop ---

@@ -3,7 +3,7 @@ finding's run on the stream, while the run's kept log — normal or truncated at
 (010/FR-003, 010/FR-010, 010/SC-009). Real judge client over the offline transport; placeholders only."""
 import pytest
 
-from kestrel import store as store_module
+from kestrel import prompt_registry, store as store_module
 from tests.support import fixture_library, real_judge, saved_target
 
 FEATURE = "010"
@@ -51,7 +51,7 @@ def test_a_report_leaves_the_kept_log_unchanged_and_logs_the_recommender_on_the_
     assert len(lines) == 1
     assert (lines[0]["run_id"], lines[0]["target_id"], lines[0]["mode"], lines[0]["family"]) == (
         run_id, target.id, "single_turn", "system_prompt_leak")
-    assert lines[0]["prompt"] == "recommender@1" and lines[0]["ok"] is True
+    assert lines[0]["prompt"] == prompt_registry.active_ref(prompt_registry.RECOMMENDER_ID) and lines[0]["ok"] is True
     assert api.get(f"/api/runs/{run_id}/log").text == before and kept_rows(store, run_id) == rows
 
     assert api.get(f"/api/targets/{target.id}/report").status_code == 200   # cached: no second model call

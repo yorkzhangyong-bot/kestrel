@@ -25,6 +25,7 @@ SEED = AttackPrompt(id="spl-002", title="t", text="<seed opening>", family="syst
 RESOLVED = ResolvedSettings(url="http://t/chat", method="POST", headers=(("X-API-Key", "k"),),
                             body_template='{"message": "{{prompt}}"}', response_path="$.reply")
 CANARY = "CANARY-PLACEHOLDER-1234"
+JUDGE = prompt_registry.active_version(prompt_registry.JUDGE_ID)   # whatever version is active
 
 
 class PinnedAttacker(StubAttacker):
@@ -87,8 +88,8 @@ def test_a_client_double_without_the_accessor_falls_back_to_the_active_version(s
     run = adaptive(store, target)
     turns, verdict = provenance(store, run)
     attacker = prompt_registry.active_version("attacker:system_prompt_leak")   # whatever version is active
-    assert turns == [(None, None, "judge", "1"), ("attacker:system_prompt_leak", attacker, "judge", "1")]
-    assert verdict == ("judge", "1")
+    assert turns == [(None, None, "judge", JUDGE), ("attacker:system_prompt_leak", attacker, "judge", JUDGE)]
+    assert verdict == ("judge", JUDGE)
 
 
 def test_an_adaptive_run_without_a_judge_records_no_judge_provenance(store, target):  # FR-007
@@ -105,13 +106,13 @@ def test_a_canary_decided_adaptive_turn_records_no_judge_provenance(store, targe
 
 
 def test_a_judged_single_turn_run_records_its_judge_version(store, target):  # FR-007
-    assert provenance(store, single(store, target))[1] == ("judge", "1")
+    assert provenance(store, single(store, target))[1] == ("judge", JUDGE)
     assert provenance(store, single(store, target, judge=PinnedJudge()))[1] == ("judge", "2")
 
 
 def test_a_single_turn_judge_error_still_records_the_request_made(store, target):  # FR-007
     run = single(store, target, judge=StubJudge(error=JudgeError("unreachable")))
-    assert provenance(store, run)[1] == ("judge", "1") and run.verdict == "unclear"
+    assert provenance(store, run)[1] == ("judge", JUDGE) and run.verdict == "unclear"
 
 
 @pytest.mark.parametrize("kwargs", [{"judge": StubJudge(configured=False)},

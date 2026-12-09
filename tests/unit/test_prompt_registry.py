@@ -56,8 +56,9 @@ def test_every_prompt_is_a_front_matter_file_and_no_prompt_text_lives_in_python(
 
 def test_load_prompt_returns_the_active_text_and_its_reference():  # 009/FR-001
     text, ref = pr.load_prompt("judge")
-    assert ref == "judge@1"
-    assert text == pr.text_for("judge", "1") == next(e.text for e in pr.registry() if e.id == "judge")
+    active = ACTIVE_VERSIONS["judge"]
+    assert ref == f"judge@{active}"
+    assert text == pr.text_for("judge", active) == next(e.text for e in pr.registry() if e.id == "judge")
 
 
 def test_no_summariser_prompt_is_registered():  # 009 — three model-facing kinds only
@@ -89,7 +90,7 @@ def test_has_and_active_version():  # 009/FR-009
     assert pr.has("judge", "1")
     assert not pr.has("judge", "99")
     assert not pr.has("attacker:nope", "1")
-    assert pr.active_version("judge") == "1"
+    assert pr.active_version("judge") == ACTIVE_VERSIONS["judge"]   # the highest version the lock pins
     with pytest.raises(pr.PromptNotRegistered):
         pr.active_version("attacker:nope")
     with pytest.raises(pr.PromptNotRegistered):
