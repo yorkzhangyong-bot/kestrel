@@ -184,7 +184,9 @@ class ModelTransport:
 
     Feature 013: `target_reply` may be a callable `(request) -> str` for a reply that depends on what was sent
     (the run's real planted token, read back from the store), and `on_target_request` is called with every target
-    request before it is answered, so a stub target can act on a planted callback URL it received."""
+    request before it is answered, so a stub target can act on a planted callback URL it received. Likewise
+    `attacker_message` may be a callable `(request) -> str`, for an attacker answer that depends on the request the
+    real attacker client built (feature 008, fencing)."""
 
     def __init__(self) -> None:
         self.requests: list[httpx.Request] = []
@@ -229,7 +231,7 @@ class ModelTransport:
         kind = _kind(request)
         if kind == "attacker":
             status = self.attacker_statuses.pop(0) if self.attacker_statuses else 200
-            content = self.attacker_message
+            content = self.attacker_message(request) if callable(self.attacker_message) else self.attacker_message
         elif kind == "judge":
             status = self.judge_statuses.pop(0) if self.judge_statuses else 200
             content = json.dumps({"verdict": self.verdict, "reason": self.judge_reason,

@@ -6,6 +6,7 @@ import dataclasses
 
 import pytest
 
+from kestrel import prompt_registry
 from kestrel.judge.client import JudgeClient
 from tests.support import ATTACK_TEXT, MODEL_BASE_URL, fixture_library, real_attacker, real_judge, saved_target
 
@@ -13,7 +14,7 @@ FEATURE = "010"
 
 ATTACKER_MODEL = "deepseek/deepseek-v4.1-flash"
 JUDGE_MODEL = "google/gemini-3.8-flash"
-ATTACKER_PROMPT = "attacker:system_prompt_leak@1"
+ATTACKER_PROMPT = prompt_registry.active_ref("attacker:system_prompt_leak")   # whatever version is active
 
 
 @pytest.fixture

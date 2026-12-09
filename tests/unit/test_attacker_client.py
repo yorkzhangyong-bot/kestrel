@@ -74,7 +74,9 @@ def test_the_request_carries_the_conversation_and_progress_but_no_secret():
     sink = {}
     ask(client(returns(sink=sink)), conversation=[("attacker", "<m1>"), ("agent", "<r1>")], progress="<note>")
     body = json.dumps(sink["body"])
-    assert "<m1>" in body and "<r1>" in body and "<note>" in body
+    # The reply and the note travel fenced, their angle brackets neutralised (008/FR-006); the attacker's own
+    # message is its own turn, as sent.
+    assert "<m1>" in body and "&lt;r1&gt;" in body and "&lt;note&gt;" in body
     for secret in ("test-key-123", "https://my-agent.example.com/chat", "My production agent"):
         assert secret not in body
     assert sink["auth"] == "Bearer atk-key"  # key in the header, not the body
@@ -211,7 +213,7 @@ def test_a_call_emits_one_model_request_line(json_log):  # 010/FR-003, 010/FR-00
     line = json_log.of("model.request")[0]
     assert len(json_log.of("model.request")) == 1
     assert (line["kind"], line["model"], line["prompt"]) == ("attacker", "deepseek/deepseek-v3.2",
-                                                             "attacker:system_prompt_leak@1")
+                                                             prompt_registry.active_ref("attacker:system_prompt_leak"))
     assert line["latency_ms"] >= 0 and line["ok"] is True and line["status"] == 200 and line["attempts"] == 1
     assert (line["prompt_tokens"], line["completion_tokens"], line["total_tokens"]) == (None, None, 150)
     assert line["cost_usd"] is None
@@ -262,7 +264,8 @@ def test_an_unreachable_model_logs_the_transport_error_class(json_log):  # 010/F
 
 def test_the_client_exposes_the_reference_it_sends(json_log):  # 010/FR-007
     active = AttackerClient(model="m", api_key="k", base_url="https://atk.test/v1")
-    assert active.prompt_ref("system_prompt_leak") == "attacker:system_prompt_leak@1"
+    # The registry's active version, whatever it is: a version literal goes stale on every bump (013/SC-008).
+    assert active.prompt_ref("system_prompt_leak") == prompt_registry.active_ref("attacker:system_prompt_leak")
     assert active.prompt_ref("no_such_family") is None
     pinned = AttackerClient(model="m", api_key="k", base_url="https://atk.test/v1",
                             system_overrides={"system_prompt_leak": ("PINNED TEXT", "attacker:system_prompt_leak@7")})

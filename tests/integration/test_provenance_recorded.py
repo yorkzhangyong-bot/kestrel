@@ -80,7 +80,7 @@ def test_each_turn_and_the_verdict_record_their_prompt_version(store, target):  
     assert rows[0]["judge_prompt_id"] == "judge" and rows[0]["judge_prompt_version"] == "1"
     # Turn 2 is produced by the attacker model for this family.
     assert rows[1]["attacker_prompt_id"] == "attacker:system_prompt_leak"
-    assert rows[1]["attacker_prompt_version"] == "1"
+    assert rows[1]["attacker_prompt_version"] == pr.active_version("attacker:system_prompt_leak")
     assert rows[1]["judge_prompt_id"] == "judge" and rows[1]["judge_prompt_version"] == "1"
     # The run's verdict records the judge prompt version.
     with store.connect() as db:
