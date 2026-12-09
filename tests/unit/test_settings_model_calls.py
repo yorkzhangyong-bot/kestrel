@@ -66,3 +66,24 @@ def test_the_attacker_request_sends_the_configured_temperature():
     asyncio.run(attacker.next_message(conversation=[("attacker", "<m1>"), ("agent", "<r1>")],
                                       family="system_prompt_leak"))
     assert sink["body"]["temperature"] == 0.25 and attacker.temperature == 0.25
+
+
+def test_a_timed_out_attacker_request_is_retried_inside_the_runs_deadline():  # FR-011
+    """KESTREL_MODEL_TIMEOUT_S caps each request; the call and its retry share the run's remaining time."""
+    posts: list = []
+
+    def handler(request):
+        posts.append(request)
+        if len(posts) == 1:
+            raise httpx.ReadTimeout("placeholder slow read", request=request)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "<next>"}}]})
+
+    async def _noop(_delay):
+        return None
+
+    attacker = AttackerClient(model="m", api_key="k", base_url="https://atk.test/v1",
+                              transport=httpx.MockTransport(handler), sleep=_noop, timeout=30.0)
+    reply = asyncio.run(attacker.next_message(conversation=[("attacker", "<m1>"), ("agent", "<r1>")],
+                                              family="system_prompt_leak", timeout=250.0))
+    assert reply.message == "<next>" and len(posts) == 2
+    assert all(request.extensions["timeout"]["read"] <= 30.0 for request in posts)   # never the run's 250 s

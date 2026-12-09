@@ -1,7 +1,7 @@
 """Schema version 13 -> 14 (review finding 7) is additive: two nullable `runs` columns, `attacker_temperature` and
-`model_timeout_s`, and no rebuild. A version-13 database is today's shape without those two columns, so it is built
-by opening a current store and dropping them (SQLite's ALTER TABLE DROP COLUMN) before marking it version 13. Follows
-the per-version convention of test_store_migration_v12.py.
+`model_timeout_s`, and no rebuild. Unlike the earlier per-version tests, which build the old database from a frozen
+DDL snapshot, this one makes a version-13 database from a current store by dropping the two columns (SQLite's ALTER
+TABLE DROP COLUMN, 3.35+): v13 and v14 differ in exactly those two columns, so the result is a v13 database.
 """
 import sqlite3
 
@@ -64,3 +64,16 @@ def test_a_new_claim_records_both_values(tmp_path):
 
 def test_the_current_schema_version_is_14():
     assert SCHEMA_VERSION == "14"
+
+
+
+def test_opening_a_version_14_database_again_changes_nothing(tmp_path):
+    path = tmp_path / "kestrel.db"
+    _v13_database(path)
+    vault = Vault(Fernet.generate_key().decode())
+    TargetStore(path, vault)
+    before = _columns(path)
+    store = TargetStore(path, vault)   # already at 14: the migration is a no-op
+    assert _columns(path) == before
+    with store.connect() as db:
+        assert db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0] == SCHEMA_VERSION

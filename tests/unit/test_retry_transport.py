@@ -105,3 +105,57 @@ def test_a_transient_status_after_a_dropped_connection_is_still_retried():  # FR
         return httpx.Response(200, json={})
     result, failed = run(handler)
     assert len(posts) == 3 and failed == [1] and result.response.status_code == 200 and result.attempts == 2
+
+
+def _timing_out(posts: list, clock: list, *, failures: int = 1, takes: float = 30.0):
+    """A handler whose first `failures` posts each use up their own read timeout before failing, as httpcore does;
+    `clock[0]` is the call's elapsed time."""
+    def handler(request):
+        posts.append(request)
+        if len(posts) <= failures:
+            clock[0] += min(takes, request.extensions["timeout"]["read"])
+            raise httpx.ReadTimeout("placeholder slow read", request=request)
+        return httpx.Response(200, json={})
+    return handler
+
+
+def _call(handler, *, budget: float, clock: list, post_timeout: float | None = 30.0):
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            return await post_with_retry(http, "https://m.test/v1/x", json={}, headers={}, sleep=_noop,
+                                         rng=lambda: 0.0, remaining=lambda: budget - clock[0],
+                                         post_timeout=post_timeout)
+    return asyncio.run(go())
+
+
+def test_a_timed_out_read_is_retried_while_the_run_has_time_left():  # FR-009, FR-010
+    posts, clock = [], [0.0]
+    result = _call(_timing_out(posts, clock), budget=100.0, clock=clock)
+    assert result.response.status_code == 200 and len(posts) == 2
+    assert [request.extensions["timeout"]["read"] for request in posts] == [30.0, 30.0]   # each capped per request
+
+
+def test_a_retry_gets_only_what_is_left_of_the_deadline():  # FR-010
+    posts, clock = [], [0.0]
+    _call(_timing_out(posts, clock), budget=40.0, clock=clock)
+    assert [request.extensions["timeout"]["read"] for request in posts] == [30.0, 10.0]
+
+
+def test_no_retry_once_the_timed_out_read_used_up_the_deadline():  # FR-010
+    posts, clock = [], [0.0]
+    with pytest.raises(httpx.ReadTimeout):
+        _call(_timing_out(posts, clock), budget=30.0, clock=clock)
+    assert len(posts) == 1
+
+
+def test_the_transport_retry_is_once_per_call_across_status_attempts():  # FR-009: bounded
+    posts: list[int] = []
+
+    def handler(request):
+        posts.append(1)
+        if len(posts) == 2:
+            return httpx.Response(503, json={})
+        raise httpx.ConnectError("placeholder", request=request)   # posts 1 and 3
+    with pytest.raises(httpx.ConnectError):
+        run(handler)
+    assert len(posts) == 3   # the dropped connection's one retry was spent before the 503

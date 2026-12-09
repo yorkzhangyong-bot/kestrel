@@ -54,12 +54,16 @@ def test_an_adaptive_run_records_and_sends_its_temperature_and_timeout(make_clie
     assert sent and set(sent) == {0.3}
 
 
-def test_a_single_turn_run_records_the_timeout_and_no_temperature(make_client, settings, model_transport):
-    attacker, judge = clients(model_transport)
+@pytest.mark.parametrize("timeout, recorded", [(12.0, 12.0), (42.0, 30.0)])
+def test_a_single_turn_run_records_the_timeout_and_no_temperature(make_client, settings, model_transport, timeout,
+                                                                    recorded):  # FR-011
+    # A single-turn judge request is also capped by the run's fixed 30-second judge slice: the run records the
+    # timeout its request really had.
+    attacker, judge = clients(model_transport, timeout=timeout)
     api = make_client(settings, transport=model_transport.transport, library=fixture_library(), judge=judge,
                       attacker=attacker)
     run = start(api, saved_target(api.app.state.store).id, mode="single_turn")
-    assert run["attacker_temperature"] is None and run["model_timeout_s"] == 42.0   # FR-011
+    assert run["attacker_temperature"] is None and run["model_timeout_s"] == recorded
 
 
 def test_the_app_builds_its_clients_from_the_settings_and_reports_them(make_client, settings):

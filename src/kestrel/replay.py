@@ -19,7 +19,7 @@ from kestrel.connection.tester import ResolvedSettings, TestOutcome, run_test
 from kestrel.evidence.checker import EvidenceChecker, build_checker
 from kestrel.judge.client import JudgeError
 from kestrel.model_http import model_timeout
-from kestrel.runs import JUDGE_LIMIT_S, SEND_LIMIT_S, TOTAL_DEADLINE_S, judge_ref
+from kestrel.runs import JUDGE_LIMIT_S, SEND_LIMIT_S, TOTAL_DEADLINE_S, _capped, judge_ref
 from kestrel.secrets import mask_values
 from kestrel.store import DemoLimitReached, Run, RunInProgress, Target, TargetStore, Turn
 
@@ -311,7 +311,7 @@ async def execute_replay(store: TargetStore, *, source: Run, source_turns: list[
                              owasp_category=source.owasp_category, attacker_source=source.attacker_source,
                              mode="replay", source_run_id=source.id, attacker_model=None,
                              use_prior_experience=False, demo_day=demo_day, demo_max=demo_max,
-                             model_timeout_s=model_timeout(judge) if judge.configured else None)
+                             model_timeout_s=_capped(model_timeout(judge), JUDGE_LIMIT_S) if judge.configured else None)
     # The claim and everything after it is one protected region (review round 2, item 1): a failure anywhere
     # below - judge_ref included - must still close the row, never leave it in_progress (locking the target)
     # until the start-up sweep.

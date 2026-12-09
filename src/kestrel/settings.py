@@ -92,7 +92,7 @@ class Settings:
     attacker_base_url: str = DEFAULT_ATTACKER_BASE_URL
     attacker_api_key: str | None = field(default=None, repr=False)
     attacker_temperature: float = DEFAULT_ATTACKER_TEMPERATURE
-    model_timeout_s: float = DEFAULT_MODEL_TIMEOUT_S   # each attacker and judge call, inside the run's own deadline
+    model_timeout_s: float = DEFAULT_MODEL_TIMEOUT_S   # each request to a model, inside the run's own deadline
     api_token: str | None = field(default=None, repr=False)  # hosted API access token (require_token); never logged
     adaptive_max_turns: int = DEFAULT_ADAPTIVE_MAX_TURNS
     adaptive_token_budget: int = DEFAULT_ADAPTIVE_TOKEN_BUDGET

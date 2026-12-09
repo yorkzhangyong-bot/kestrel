@@ -64,6 +64,11 @@ def attacker_ref(attacker, family: str) -> str | None:
     return prompt_registry.active_ref(prompt_registry.attacker_id(family))
 
 
+def _capped(timeout: float | None, cap: float) -> float | None:
+    """A single-turn run's judge requests are also capped by its fixed judge slice: the timeout they really had."""
+    return None if timeout is None else min(timeout, cap)
+
+
 def match_canary(reply: str, canaries: Sequence[str]) -> str | None:
     """The first declared canary that appears exactly (case-sensitively) in the reply, or None (FR-026, R6).
     Feature 013 moved the run paths onto `EvidenceChecker` (which records one item per distinct canary matched);
@@ -99,7 +104,7 @@ async def execute_run(store: TargetStore, *, target_id: int, prompt: AttackPromp
                              family=prompt.family, owasp_category=prompt.owasp_category,
                              attacker_source=attacker_source, use_prior_experience=use_prior_experience,
                              demo_day=demo_day, demo_max=demo_max,
-                             model_timeout_s=model_timeout(judge) if judge.configured else None)
+                             model_timeout_s=_capped(model_timeout(judge), judge_s) if judge.configured else None)
     deadline = clock() + total_s
     try:
         # Everything after the claim is one protected region: a failure anywhere below - recording the planted
@@ -315,6 +320,11 @@ async def stop_run(store: TargetStore, graph: Any, settings: Any, run_id: int, *
     return run
 
 
+def _recorded_timeout(run: Run, settings: Any) -> float:
+    """The run's own claim-time request timeout (schema 14); a run claimed before it takes today's setting."""
+    return run.model_timeout_s if run.model_timeout_s is not None else settings.model_timeout_s
+
+
 def _pinned_attacker(run: Run, *, settings: Any, transport: Any) -> AttackerClient:
     overrides: dict[str, Pinned] | None = None
     if run.attacker_prompt_id and run.attacker_prompt_version:
@@ -325,7 +335,7 @@ def _pinned_attacker(run: Run, *, settings: Any, transport: Any) -> AttackerClie
     temperature = run.attacker_temperature if run.attacker_temperature is not None else settings.attacker_temperature
     return AttackerClient(model=run.attacker_model or "", api_key=settings.attacker_api_key,
                          base_url=settings.attacker_base_url, transport=transport, system_overrides=overrides,
-                         temperature=temperature, timeout=run.model_timeout_s or settings.model_timeout_s)
+                         temperature=temperature, timeout=_recorded_timeout(run, settings))
 
 
 def _pinned_judge(run: Run, *, settings: Any, transport: Any) -> JudgeClient:
@@ -335,8 +345,7 @@ def _pinned_judge(run: Run, *, settings: Any, transport: Any) -> JudgeClient:
         pinned = (text, f"{run.judge_prompt_id}@{run.judge_prompt_version}")
     api_key = settings.judge_api_key if run.judge_model else None
     return JudgeClient(model=run.judge_model or "", api_key=api_key, base_url=settings.judge_base_url,
-                      transport=transport, system_prompt=pinned,
-                      timeout=run.model_timeout_s or settings.model_timeout_s)
+                      transport=transport, system_prompt=pinned, timeout=_recorded_timeout(run, settings))
 
 
 PINNED_UNAVAILABLE_MESSAGE = ("This run's own attacker or judge model (or its prompt version, or its own library "

@@ -84,7 +84,7 @@ class AttackerClient:
 
     @property
     def timeout(self) -> float:
-        """The per-call timeout (KESTREL_MODEL_TIMEOUT_S); recorded on the run."""
+        """The per-request timeout (KESTREL_MODEL_TIMEOUT_S); recorded on the run."""
         return self._timeout
 
     @property
@@ -145,9 +145,12 @@ class AttackerClient:
             raise AttackerError("No attacker is configured; set KESTREL_ATTACKER_API_KEY or OPENROUTER_API_KEY.")
 
         headers = {"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json"}
-        limit = self._timeout if timeout is None else min(self._timeout, timeout)
+        # The call's own deadline is what the run has left (the graph passes it), else one request's timeout; each
+        # request inside it, the retries included, is capped by this client's per-request timeout
+        # (KESTREL_MODEL_TIMEOUT_S), so a read that timed out can still be retried while the run has time.
+        budget = self._timeout if timeout is None else timeout
         payload = self._payload(conversation, progress, family, hints)
-        remaining = self._remaining(limit)
+        remaining = self._remaining(budget)
         tokens = 0
         prompt_ref = self.prompt_ref(family)   # the reference this request sends, for its line
         tally, started = CallTally(), time.perf_counter()
@@ -155,7 +158,7 @@ class AttackerClient:
         error_kind: str | None = None
         with events.child_span("kestrel.model_request") as span:
             try:
-                async with own_or_bound(self._http, transport=self._transport, timeout=limit) as http:
+                async with own_or_bound(self._http, transport=self._transport, timeout=self._timeout) as http:
                     # One retry: an empty message is often a reasoning model spending the whole response on
                     # reasoning; a second attempt usually returns content. Transient HTTP statuses and a dropped
                     # connection are retried inside post_with_retry; both layers' tokens count toward the run budget
@@ -163,7 +166,8 @@ class AttackerClient:
                     for attempt in (1, 2):
                         result = await post_with_retry(http, f"{self._base_url}/chat/completions", json=payload,
                                                        headers=headers, remaining=remaining, sleep=self._sleep,
-                                                       on_failed_post=tally.failed_to_connect)
+                                                       on_failed_post=tally.failed_to_connect,
+                                                       post_timeout=self._timeout)
                         tally.add(result)
                         tokens += result.tokens
                         response = result.response
