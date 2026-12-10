@@ -7,6 +7,7 @@ are log lines, and every record of each run — its write-back included — carr
 """
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Callable
 
@@ -29,10 +30,11 @@ async def run_experiment(store: TargetStore, *, experiment_id: int, settings, li
     """Execute an experiment to completion, writing every outcome to the store. Returns nothing (read the DB)."""
     make_judge = make_judge or (lambda model, system_prompt=None: JudgeClient(
         model=model, api_key=settings.judge_api_key, base_url=settings.judge_base_url, transport=transport,
-        system_prompt=system_prompt))
+        system_prompt=system_prompt, timeout=settings.model_timeout_s))
     make_attacker = make_attacker or (lambda model, system_overrides=None: AttackerClient(
         model=model, api_key=settings.attacker_api_key, base_url=settings.attacker_base_url, transport=transport,
-        system_overrides=system_overrides))
+        system_overrides=system_overrides, temperature=settings.attacker_temperature,
+        timeout=settings.model_timeout_s))
     experiment = store.get_experiment(experiment_id)
     target = store.get_target(experiment.target_id)
     canaries = store.list_canaries(target.id)
@@ -164,9 +166,12 @@ async def _run_rep(store, experiment, target, arm, family, rep, seed, resolved, 
         store.add_experiment_run(experiment_id=experiment.id, arm_id=arm.id, rep_index=rep, family=family,
                                  run_id=run.id, send_ok=run.failure_step is None)
         if arm.write_back:   # a cold arm skips write-back so the other arm is not warmed by it (FR-005);
-            write_back(experience, store, run, store.list_turns(run.id),   # otherwise learn from the run (Principle V)
-                       dedupe_threshold=settings.experience_dedupe_threshold,
-                       planted_values=checker.planted_values(), task_texts=checker.planted_task_texts())
+            # otherwise learn from the run (Principle V), in a worker thread: synchronous ChromaDB and SQLite work
+            # stays off the event loop (review finding 2).
+            await asyncio.to_thread(write_back, experience, store, run, store.list_turns(run.id),
+                                    dedupe_threshold=settings.experience_dedupe_threshold,
+                                    planted_values=checker.planted_values(),
+                                    task_texts=checker.planted_task_texts())
         return run
 
 

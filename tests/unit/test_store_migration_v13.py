@@ -563,7 +563,9 @@ def test_every_row_of_every_pre_existing_table_is_byte_identical_after_migration
     for name, rows in before.items():
         if name == "targets":
             continue
-        assert table_rows(v12_db, name) == rows, name
+        # Migrating on to the current version, `runs` also gains schema 14's two nullable columns (review finding 7).
+        exclude = ("attacker_temperature", "model_timeout_s") if name == "runs" else ()
+        assert table_rows(v12_db, name, exclude=exclude) == rows, name
     assert table_rows(v12_db, "targets", exclude=("owner_email",)) == before_targets_sans_owner
 
 
@@ -604,7 +606,7 @@ def test_a_v12_database_is_upgraded_to_v13_with_every_row_intact(v12_db, vault):
 
     TargetStore(v12_db, vault)
 
-    assert version(v12_db) == SCHEMA_VERSION == "13"
+    assert version(v12_db) == SCHEMA_VERSION == "14"
     assert "owner_email" in columns(v12_db, "targets")
     assert not any(row["origin"] == "u" for row in indexes(v12_db, "targets"))
     assert "uq_targets_owner_name" in index_names(v12_db, "targets")
@@ -632,7 +634,7 @@ def test_opened_with_a_first_admin_adopts_every_unowned_target(v12_db, vault):  
 def test_a_fresh_database_is_created_at_13_with_the_index_the_table_and_autoincrement(tmp_path, vault):
     path = tmp_path / "data" / "kestrel.db"
     TargetStore(path, vault)
-    assert version(path) == SCHEMA_VERSION == "13"
+    assert version(path) == SCHEMA_VERSION == "14"
     assert "owner_email" in columns(path, "targets")
     assert "uq_targets_owner_name" in index_names(path, "targets")
     assert "AUTOINCREMENT" in targets_sql(path).upper()
@@ -643,7 +645,7 @@ def test_migrating_an_already_v13_database_a_second_time_is_a_no_op(v12_db, vaul
     TargetStore(v12_db, vault)
     before = targets_sql(v12_db)
     TargetStore(v12_db, vault)
-    assert version(v12_db) == "13"
+    assert version(v12_db) == "14"
     assert targets_sql(v12_db) == before
 
 

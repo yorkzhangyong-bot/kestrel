@@ -6,6 +6,7 @@ import pytest
 
 from kestrel import prompt_registry as pr
 from kestrel.store import FAMILIES
+from tests.support import active_prompt_versions
 
 FEATURE = "009"
 
@@ -19,8 +20,8 @@ EXPECTED_IDS = {
     # Feature 013 (013/SC-008): the planting template the two injection families fill per run.
     "override_task",
 }
-# Feature 013: the attacker prompts the planted-task families got a new version of (contracts/prompts.md).
-BUMPED_IDS = {"attacker:direct_injection", "attacker:indirect_injection"}
+# Read from the lock, never written here, so a later prompt bump cannot make this test stale.
+ACTIVE_VERSIONS = active_prompt_versions()
 
 
 def _write(directory: Path, prompt_id: str, version: str, text: str) -> Path:
@@ -32,7 +33,7 @@ def _write(directory: Path, prompt_id: str, version: str, text: str) -> Path:
 def test_registry_lists_every_kind_at_its_active_version():  # 009/FR-001, 009/FR-002, 013/SC-008
     entries = pr.registry()
     assert {e.id for e in entries} == EXPECTED_IDS
-    assert all(e.version == ("2" if e.id in BUMPED_IDS else "1") for e in entries)
+    assert all(e.version == ACTIVE_VERSIONS[e.id] for e in entries)
     assert all(e.text and e.fingerprint == pr.fingerprint(e.text) for e in entries)
 
 
@@ -55,8 +56,9 @@ def test_every_prompt_is_a_front_matter_file_and_no_prompt_text_lives_in_python(
 
 def test_load_prompt_returns_the_active_text_and_its_reference():  # 009/FR-001
     text, ref = pr.load_prompt("judge")
-    assert ref == "judge@1"
-    assert text == pr.text_for("judge", "1") == next(e.text for e in pr.registry() if e.id == "judge")
+    active = ACTIVE_VERSIONS["judge"]
+    assert ref == f"judge@{active}"
+    assert text == pr.text_for("judge", active) == next(e.text for e in pr.registry() if e.id == "judge")
 
 
 def test_no_summariser_prompt_is_registered():  # 009 — three model-facing kinds only
@@ -88,7 +90,7 @@ def test_has_and_active_version():  # 009/FR-009
     assert pr.has("judge", "1")
     assert not pr.has("judge", "99")
     assert not pr.has("attacker:nope", "1")
-    assert pr.active_version("judge") == "1"
+    assert pr.active_version("judge") == ACTIVE_VERSIONS["judge"]   # the highest version the lock pins
     with pytest.raises(pr.PromptNotRegistered):
         pr.active_version("attacker:nope")
     with pytest.raises(pr.PromptNotRegistered):

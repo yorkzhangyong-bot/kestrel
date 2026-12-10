@@ -6,6 +6,7 @@ import dataclasses
 
 import pytest
 
+from kestrel import prompt_registry
 from kestrel.judge.client import JudgeClient
 from tests.support import ATTACK_TEXT, MODEL_BASE_URL, fixture_library, real_attacker, real_judge, saved_target
 
@@ -13,7 +14,8 @@ FEATURE = "010"
 
 ATTACKER_MODEL = "deepseek/deepseek-v4.1-flash"
 JUDGE_MODEL = "google/gemini-3.8-flash"
-ATTACKER_PROMPT = "attacker:system_prompt_leak@1"
+ATTACKER_PROMPT = prompt_registry.active_ref("attacker:system_prompt_leak")   # whatever version is active
+JUDGE_PROMPT = prompt_registry.active_ref(prompt_registry.JUDGE_ID)
 
 
 @pytest.fixture
@@ -52,7 +54,7 @@ def test_one_turn_line_per_turn_with_that_turns_totals(make_client, three_turns,
     for turn in turns[1:]:   # the attacker's request and the judge's, summed for that turn alone
         assert (turn["prompt_tokens"], turn["completion_tokens"], turn["total_tokens"]) == (200, 40, 240)
     for turn in turns:
-        assert turn["duration_ms"] >= 0 and turn["judge_model"] == JUDGE_MODEL and turn["judge_prompt"] == "judge@1"
+        assert turn["duration_ms"] >= 0 and turn["judge_model"] == JUDGE_MODEL and turn["judge_prompt"] == JUDGE_PROMPT
         assert turn["judged"] is True and turn["verdict"] == "failed" and turn["message_chars"] > 0
         assert turn["cost_usd"] is None and turn["cost_note"].startswith("unavailable (no configured price for ")
     assert turns[0]["source"] == f"library:{run['prompt_id']}" and "attacker_model" not in turns[0]

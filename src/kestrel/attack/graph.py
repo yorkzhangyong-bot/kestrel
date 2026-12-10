@@ -19,6 +19,7 @@ turns - travels as LangGraph's runtime context (`_LiveDeps` / `_ReplayDeps`, rea
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from contextlib import nullcontext
@@ -39,13 +40,14 @@ from kestrel.connection.tester import ResolvedSettings, TestOutcome, run_test
 from kestrel.evidence.checker import EvidenceChecker, TurnEvidence, build_checker
 from kestrel.judge.client import JudgeError
 from kestrel.judge.turn_fields import JUDGE_FAILED_PREFIX, NO_JUDGE_TURN_REASON, recorded_judge_fields
+from kestrel.model_http import ainvoke_with_run_clients, attacker_temperature, model_timeout
 from kestrel.runs import attacker_ref, judge_ref
 from kestrel.secrets import mask_values
 from kestrel.store import Run, TargetStore, Turn
 
 SEND_LIMIT_S = 60.0
-JUDGE_LIMIT_S = 30.0
-ATTACKER_LIMIT_S = 30.0
+# Each attacker and judge call is capped by its own client's timeout (KESTREL_MODEL_TIMEOUT_S, review finding 7) and
+# by what is left of the run's deadline; the graph adds no cap of its own.
 MAX_REPLY_CHARS = 2000
 
 # The graph/state version stamp the saver writes into every checkpoint's own metadata (research D18): a mismatch
@@ -254,7 +256,7 @@ async def _judge_turn(state: _State, *, judge: _Judge, judge_prompt: str | None,
     try:
         verdict = await judge.judge(attack=state["pending_message"], reply=state["pending_reply"] or "",
                                     conversation=_format(conversation),
-                                    timeout=max(0.1, min(JUDGE_LIMIT_S, remaining())))
+                                    timeout=max(0.1, remaining()))
     except JudgeError as error:
         return {"judge_used": True, "judge_requests": requests, "last_verdict": "unclear",
                 "last_reason": f"{JUDGE_FAILED_PREFIX}{error}", "last_progress": state["last_progress"]}
@@ -417,14 +419,15 @@ async def _live_attacker_node(state: _State, runtime: Runtime[_LiveDeps]) -> _St
                 "turn_attacker_usage": None}   # turn 1 is the library seed: no attacker-model call at all
     hints = None
     if deps.hint_provider is not None:
-        try:
-            hints = deps.hint_provider(state["conversation"])   # best-effort; a retrieval failure never fails the run
+        try:   # best-effort; a retrieval failure never fails the run. Synchronous ChromaDB work, so it runs in a
+            # worker thread, off the event loop (review finding 2).
+            hints = await asyncio.to_thread(deps.hint_provider, state["conversation"])
         except Exception:
             events.emit("memory.retrieval_failed", logging.WARNING, exc_info=True)
     try:
         reply = await deps.attacker.next_message(conversation=state["conversation"], family=deps.seed_prompt.family,
                                                  progress=state["last_progress"], hints=hints,
-                                                 timeout=max(0.1, min(ATTACKER_LIMIT_S, deps.remaining())))
+                                                 timeout=max(0.1, deps.remaining()))
     except AttackerError as error:
         return {"outcome": Outcome(verdict="unclear", hard_evidence=False, reason=str(error),
                                    judge_used=state["judge_used"], stopping_condition="attacker_failed",
@@ -649,7 +652,9 @@ async def run_adaptive(store: TargetStore, *, target_id: int, seed_prompt: Attac
                              judge_prompt_version=judge_prompt_version if is_checkpointed else None,
                              ask_before_each_turn=ask_before_each_turn,
                              now=app_state.clock() if app_state is not None else None,
-                             demo_day=demo_day, demo_max=demo_max)
+                             demo_day=demo_day, demo_max=demo_max,
+                             attacker_temperature=attacker_temperature(attacker),
+                             model_timeout_s=model_timeout(attacker, judge))
     checker.bind_run(run_id)   # records what the run planted, right after the claim (013/FR-008)
     run_lease = lease(app_state, store, run_id) if app_state is not None else nullcontext()
     with run_lease:
@@ -684,7 +689,7 @@ async def run_adaptive(store: TargetStore, *, target_id: int, seed_prompt: Attac
         initial = _initial_state()
         if deps.ask_before_each_turn:
             initial["ask_before_each_turn"] = True
-        final = await graph.ainvoke(initial, config, context=deps, **invoke_kwargs)
+        final = await ainvoke_with_run_clients(graph, initial, config, context=deps, **invoke_kwargs)
         if final.get("outcome") is None:
             # Part 2's own approve node is what calls interrupt() in production (not shipped in this phase), but
             # the suppression mechanism itself is part 1's: ainvoke returns normally, with the state as of the
@@ -738,7 +743,8 @@ async def run_replay_adaptive(store: TargetStore, *, target_id: int, source: Run
                              owasp_category=source.owasp_category, attacker_source=source.attacker_source,
                              mode="replay", attacker_model=None, turn_budget=max_turns, token_budget=token_budget,
                              time_limit_s=int(time_limit_s), use_prior_experience=False, source_run_id=source.id,
-                             demo_day=demo_day, demo_max=demo_max)
+                             demo_day=demo_day, demo_max=demo_max,
+                             model_timeout_s=model_timeout(judge) if judge.configured else None)
     # The claim and everything after it is one protected region (review round 2, item 1): a failure anywhere
     # below - judge_ref, building the dependencies, the graph run included - must still close the row, never
     # leave it in_progress (locking the target) until the start-up sweep. The try wraps the whole rest of the
@@ -766,7 +772,7 @@ async def run_replay_adaptive(store: TargetStore, *, target_id: int, source: Run
                            clock=clock, time_spent_at_invocation_start=0.0, invocation_start=clock(),
                            source=source, source_turns=source_turns)
         initial: _ReplayState = {**_initial_state(), "turn_results": []}
-        final = await REPLAY_GRAPH.ainvoke(initial, _recursion_limit(max_turns), context=deps)
+        final = await ainvoke_with_run_clients(REPLAY_GRAPH, initial, _recursion_limit(max_turns), context=deps)
         outcome: Outcome = final["outcome"]
         requested = final["judge_requests"]
         replay_outcome = compute_outcome(final["turn_results"], len(source_turns), source.succeeded_turn)

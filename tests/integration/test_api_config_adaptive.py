@@ -32,7 +32,9 @@ def test_config_reports_the_attacker_and_the_caps(make_client):
     # /api/config reports the attacker model from settings (the default), independent of the stub instance.
     api = make_client(library=fixture_library(), judge=StubJudge(), attacker=StubAttacker())
     config = api.get("/api/config").json()
-    assert config["attacker"] == {"model": DEFAULT_ATTACKER_MODEL, "configured": True}
+    # Review finding 7: the attacker's temperature and the per-call timeout are reported with it.
+    assert config["attacker"] == {"model": DEFAULT_ATTACKER_MODEL, "configured": True, "temperature": 0.7,
+                                  "timeout_s": 30.0}
     assert config["adaptive"] == {"max_turns": 6, "token_budget": 40000, "time_limit_s": 300}
     assert config["terms"]["version"] == "3"
 

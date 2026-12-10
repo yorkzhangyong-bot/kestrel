@@ -33,11 +33,14 @@ class TermsOut(BaseModel):
 class JudgeOut(BaseModel):
     model: str
     configured: bool  # False when no judge key is set; canary evidence still works (FR-021)
+    timeout_s: float  # KESTREL_MODEL_TIMEOUT_S: each judge call's cap (review finding 7)
 
 
 class AttackerOut(BaseModel):
     model: str
     configured: bool  # False when no attacker key is set; an adaptive run then cannot start (FR-016)
+    temperature: float  # KESTREL_ATTACKER_TEMPERATURE (review finding 7)
+    timeout_s: float  # KESTREL_MODEL_TIMEOUT_S: each attacker call's cap (review finding 7)
 
 
 class AdaptiveCapsOut(BaseModel):
@@ -329,6 +332,10 @@ class RunDetail(RunSummary):
     attacker_source: str
     # Adaptive runs (feature 003); null/empty for single-turn.
     attacker_model: str | None = None
+    # Review finding 7 (schema 14): what this run's model calls used; null on an older run, and the temperature is
+    # null on a run with no attacker.
+    attacker_temperature: float | None = None
+    model_timeout_s: float | None = None
     turn_budget: int | None = None
     turns_used: int | None = None
     token_budget: int | None = None

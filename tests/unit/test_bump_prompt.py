@@ -18,6 +18,13 @@ def sandbox(tmp_path, monkeypatch):
     shutil.copy(pr.LOCK_PATH, lock)
     monkeypatch.setattr(pr, "PROMPTS_DIR", prompts)
     monkeypatch.setattr(pr, "LOCK_PATH", lock)
+    # The tests below walk the judge from its first version: keep only v1 in the sandbox, whatever version the
+    # shipped registry has reached since, so a later judge bump cannot make them stale.
+    pinned = pr.read_lock(lock)
+    for version in [v for v in pinned["judge"] if v != "1"]:
+        pr.prompt_path("judge", version, prompts).unlink()
+        del pinned["judge"][version]
+    pr.write_lock(pinned, lock)
     return prompts, lock
 
 
