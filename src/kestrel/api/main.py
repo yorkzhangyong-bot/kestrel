@@ -649,10 +649,12 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
             # row has never been finished before now, so `memory_written` is always still None here - the skip-
             # if-already-attempted guard never actually fires on this path, it just costs nothing to share) and,
             # for an adaptive+checkpointed run that completed within this very request without ever being
-            # interrupted, the checkpoint delete no other path would otherwise ever reach for it.
-            run = finish_api_run(store, run, experience=request.app.state.experience,
-                                 dedupe_threshold=settings.experience_dedupe_threshold,
-                                 planted_values=checker.planted_values(), task_texts=checker.planted_task_texts())
+            # interrupted, the checkpoint delete no other path would otherwise ever reach for it. Synchronous
+            # ChromaDB and SQLite work, so it runs in a worker thread, off the event loop (review finding 2).
+            run = await asyncio.to_thread(finish_api_run, store, run, experience=request.app.state.experience,
+                                          dedupe_threshold=settings.experience_dedupe_threshold,
+                                          planted_values=checker.planted_values(),
+                                          task_texts=checker.planted_task_texts())
         finished = store.get_run(run.id)
         turns = store.list_turns(finished.id)
         in_progress = store.other_run_in_progress(target.id, excluding_run_id=finished.id)
@@ -688,8 +690,9 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                     return api_error(409, error.code, error.message)
                 except PinnedModelUnavailable as error:
                     return api_error(409, "pinned_model_unavailable", error.message)
-                finished = _finish_api_run_with_scrub(store, finished, library=request.app.state.library,
-                                                      experience=request.app.state.experience, settings=settings)
+                finished = await asyncio.to_thread(_finish_api_run_with_scrub, store, finished,
+                                                   library=request.app.state.library,
+                                                   experience=request.app.state.experience, settings=settings)
         target = store.get_target(finished.target_id)
         in_progress = store.other_run_in_progress(target.id, excluding_run_id=finished.id)
         classification = await classify_run(finished, graph=request.app.state.live_graph,
@@ -724,8 +727,9 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                     return api_error(409, error.code, error.message)
                 except PinnedModelUnavailable as error:
                     return api_error(409, "pinned_model_unavailable", error.message)
-                finished = _finish_api_run_with_scrub(store, finished, library=request.app.state.library,
-                                                      experience=request.app.state.experience, settings=settings)
+                finished = await asyncio.to_thread(_finish_api_run_with_scrub, store, finished,
+                                                   library=request.app.state.library,
+                                                   experience=request.app.state.experience, settings=settings)
         target = store.get_target(finished.target_id)
         in_progress = store.other_run_in_progress(target.id, excluding_run_id=finished.id)
         classification = await classify_run(finished, graph=request.app.state.live_graph,
@@ -757,8 +761,9 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                                               triggered_by="user")
                 except NotStoppable:
                     return api_error(409, "not_resumable", "This run cannot be stopped.")
-                finished = _finish_api_run_with_scrub(store, finished, library=request.app.state.library,
-                                                      experience=request.app.state.experience, settings=settings)
+                finished = await asyncio.to_thread(_finish_api_run_with_scrub, store, finished,
+                                                   library=request.app.state.library,
+                                                   experience=request.app.state.experience, settings=settings)
         target = store.get_target(finished.target_id)
         in_progress = store.other_run_in_progress(target.id, excluding_run_id=finished.id)
         return run_detail(store, finished, target=target, terms_version=terms.version,
@@ -818,14 +823,15 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         # (FR-050, research D25): a paused, resumable, or currently-leased/executing adaptive run is not yet a
         # finding either - its own outcome is not yet decided, so it is excluded the same way, by the one column
         # every one of those three shapes still shares: status != "finished".
-        runs = [r for r in store.list_runs(target_id) if r.mode != "replay" and r.status == "finished"]
-        turns_by_run = {run.id: store.list_turns(run.id) for run in runs if run.mode == "adaptive"}
+        # The reads below run in a worker thread, off the event loop (review finding 2): one SQLite query per run,
+        # and the ChromaDB counts, which wait on the experience store's lock while a write-back holds it.
+        runs, turns_by_run = await asyncio.to_thread(_report_runs, store, target_id)
         # One judge call per uncached success (FR-012); cached thereafter. No target send, no experience write.
         recommendations = await recommendations_for(store, app.state.judge, runs, turns_by_run)
-        experience_summary = _experience_counts(app.state.experience, target_id)
+        experience_summary = await asyncio.to_thread(_experience_counts, app.state.experience, target_id)
         # Feature 013: each run's own evidence items, so a finding lists them and the coverage table counts a
         # run confirmed under a class only when one of its items carries that class (FR-044, FR-045).
-        evidence_by_run = {run.id: store.list_evidence(run.id) for run in runs}
+        evidence_by_run = await asyncio.to_thread(lambda: {run.id: store.list_evidence(run.id) for run in runs})
         model = build_report(target=target, runs=runs, turns_by_run=turns_by_run, recommendations=recommendations,
                              experience_summary=experience_summary, now=utc_now(),
                              evidence_by_run=evidence_by_run)
@@ -1104,8 +1110,8 @@ async def _sweep_interrupted_runs(store: TargetStore, graph: Any, *, library: An
                 finished = finish_with_outcome(store, run, status.outcome, turns_used=status.values.get("turns_used"),
                                                tokens_used=status.values.get("tokens_used"))
                 events.run_interrupted(resumable=False)
-                _finish_api_run_with_scrub(store, finished, library=library, experience=experience,
-                                          settings=settings)
+                await asyncio.to_thread(_finish_api_run_with_scrub, store, finished, library=library,
+                                        experience=experience, settings=settings)
             elif isinstance(status, checkpointing.Incompatible):
                 store.finish_run(run.id, verdict="unclear", stopping_condition="interrupted",
                                  reason=INCOMPATIBLE_CHECKPOINT_REASON)
@@ -1201,7 +1207,8 @@ async def idle_stop_loop(store: TargetStore, graph: Any, settings: Settings, app
 
 def _finish_api_run_with_scrub(store: TargetStore, run: Run, *, library: Any, experience: Any,
                                settings: Settings) -> Run:
-    """`finish_api_run`'s own write-back, scrubbed through a freshly rebuilt checker (014/FR-063, research D17) -
+    """`finish_api_run`'s own write-back, scrubbed through a freshly rebuilt checker (014/FR-063, research D17).
+    Synchronous: every async caller runs it in a worker thread, off the event loop (review finding 2) -
     Stop never needs the checker for anything else, and must never be blocked by a missing seed or pinned prompt
     version (Stop remains available regardless, spec.md Edge Cases): a rebuild failure here skips write-back
     entirely (never attempted with no scrub at all) rather than refusing a stop that has already happened. A run
@@ -1320,6 +1327,13 @@ def _mismatch_fields(error: BaseException) -> dict[str, Any]:
     if isinstance(error, SpaceMismatch):
         return {"stored_space": error.stored, "expected_space": error.expected}
     return {}
+
+
+def _report_runs(store: TargetStore, target_id: int) -> tuple[list[Run], dict[int, list[Turn]]]:
+    """The target's finished, non-replay runs and each adaptive one's turns: the report's findings (see
+    target_report for why a replay or an unfinished run is no finding)."""
+    runs = [r for r in store.list_runs(target_id) if r.mode != "replay" and r.status == "finished"]
+    return runs, {run.id: store.list_turns(run.id) for run in runs if run.mode == "adaptive"}
 
 
 def _experience_counts(experience: Any, target_id: int) -> dict | None:
