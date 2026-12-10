@@ -29,7 +29,7 @@ def _request(arm_a, arm_b):
 
 @pytest.fixture
 def two_judge_versions(monkeypatch):
-    """Pretend the registry also knows judge@2 (the shipped registry has only version 1)."""
+    """Make sure the registry knows both judge@1 and judge@2, whichever versions it ships."""
     real_has = pr.has
     monkeypatch.setattr(pr, "has", lambda i, v: (i == "judge" and v in ("1", "2")) or real_has(i, v))
 

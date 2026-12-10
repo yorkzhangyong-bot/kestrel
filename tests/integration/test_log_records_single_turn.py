@@ -6,12 +6,14 @@ import math
 
 import pytest
 
+from kestrel import prompt_registry
 from kestrel.judge.client import JudgeClient
 from tests.support import MODEL_BASE_URL, REPLY_TEXT, fixture_library, real_judge, saved_target
 
 FEATURE = "010"
 
 JUDGE_MODEL = "google/gemini-3.8-flash"
+JUDGE_PROMPT = prompt_registry.active_ref(prompt_registry.JUDGE_ID)   # whatever version is active
 PRICE = 0.0015
 CANARY = "KESTREL-CANARY-PLACEHOLDER-77"
 
@@ -59,7 +61,7 @@ def test_a_judged_single_turn_run_emits_its_lines_in_order(make_client, priced, 
                                                                            "system_prompt_leak")
 
     assert start["prompt_id"] == run["prompt_id"] and start["attacker_source"] == "library:1.0.0"
-    assert start["judge_model"] == JUDGE_MODEL and start["judge_prompt"] == "judge@1"
+    assert start["judge_model"] == JUDGE_MODEL and start["judge_prompt"] == JUDGE_PROMPT
     assert (start["turn_budget"], start["time_limit_s"], start["use_prior_experience"]) == (1, 90, True)
     assert "attacker_model" not in start and "attacker_prompt" not in start and "token_budget" not in start
 
@@ -68,7 +70,7 @@ def test_a_judged_single_turn_run_emits_its_lines_in_order(make_client, priced, 
     assert target["reply_truncated"] is False and "url" not in target and target["logger"] == "kestrel.connection"
 
     assert judge["turn"] == 1 and judge["kind"] == "judge" and judge["model"] == JUDGE_MODEL
-    assert judge["prompt"] == "judge@1" and judge["latency_ms"] >= 0 and judge["status"] == 200
+    assert judge["prompt"] == JUDGE_PROMPT and judge["latency_ms"] >= 0 and judge["status"] == 200
     assert judge["attempts"] == 1 and judge["ok"] is True
     assert (judge["prompt_tokens"], judge["completion_tokens"], judge["total_tokens"]) == (100, 20, 120)
     assert math.isclose(judge["cost_usd"], 120 / 1000 * PRICE, abs_tol=1e-9) and "cost_note" not in judge
@@ -77,7 +79,7 @@ def test_a_judged_single_turn_run_emits_its_lines_in_order(make_client, priced, 
     assert turn["turn"] == 1 and turn["source"] == f"library:{run['prompt_id']}" and turn["duration_ms"] >= 0
     assert (turn["prompt_tokens"], turn["completion_tokens"], turn["total_tokens"]) == (100, 20, 120)
     assert math.isclose(turn["cost_usd"], judge["cost_usd"], abs_tol=1e-9)
-    assert turn["judge_model"] == JUDGE_MODEL and turn["judge_prompt"] == "judge@1"
+    assert turn["judge_model"] == JUDGE_MODEL and turn["judge_prompt"] == JUDGE_PROMPT
     assert "attacker_model" not in turn and "attacker_prompt" not in turn
     assert turn["message_chars"] == len(run["prompt_text"]) and turn["reply_chars"] == len(REPLY_TEXT)
     assert turn["canary_hit"] is False and turn["hard_evidence"] is False
@@ -98,7 +100,7 @@ def test_the_judge_line_names_the_version_the_run_records(make_client, settings,
     run = run_once(make_client, settings, model_transport, api_out=apis)
     judge = next(r for r in run_lines(json_log, run["id"]) if r["event"] == "model.request")
     stored = apis[0].app.state.store.get_run(run["id"])
-    assert judge["prompt"] == f"{stored.judge_prompt_id}@{stored.judge_prompt_version}" == "judge@1"
+    assert judge["prompt"] == f"{stored.judge_prompt_id}@{stored.judge_prompt_version}" == JUDGE_PROMPT
     assert judge["cost_usd"] is None and judge["cost_note"] == f"unavailable (no configured price for {JUDGE_MODEL})"
 
 

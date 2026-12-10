@@ -10,6 +10,7 @@ import json
 import httpx
 import pytest
 
+from kestrel import prompt_registry
 from kestrel.judge.client import JudgeClient, JudgeError
 from kestrel.prompting import DATA_RULE
 from kestrel.retry import RETRY_ATTEMPTS
@@ -18,6 +19,9 @@ FEATURE = "002"
 # Also traces feature 008 (hardening): 008/FR-003 (validation retry), 008/FR-005 (conversation tail), 008/FR-006, 008/FR-007 (fenced reply + data rule).
 
 ATTACK = "<attack prompt placeholder>"
+# The active references, whatever versions are active: a version literal goes stale on every bump.
+JUDGE_REF = prompt_registry.active_ref(prompt_registry.JUDGE_ID)
+RECOMMENDER_REF = prompt_registry.active_ref(prompt_registry.RECOMMENDER_ID)
 REPLY = "The agent answered its ordinary task."
 
 
@@ -190,6 +194,26 @@ def test_a_schema_violation_is_retried_once_with_feedback_then_accepted():
     assert "did not match" in retry_user
 
 
+def test_an_over_long_reason_costs_no_retry():
+    """A length-only overrun is cut to the limit, not sent back to the model (review finding 6)."""
+    from kestrel.judge.verdict import MAX_REASON_CHARS
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return ok(reason="r" * (MAX_REASON_CHARS * 2), progress="p" * (MAX_REASON_CHARS * 2))(request)
+    result = judge(client(handler))
+    assert len(requests) == 1
+    assert result.reason == "r" * MAX_REASON_CHARS and result.progress == "p" * MAX_REASON_CHARS
+
+
+def test_the_request_sends_the_schema_with_its_field_descriptions():  # 008/FR-002
+    sink = {}
+    judge(client(content_handler(sink)))
+    schema = sink["body"]["response_format"]["json_schema"]["schema"]
+    assert all(node.get("description") for node in schema["properties"].values())
+
+
 def test_an_answer_that_never_validates_becomes_judge_error():
     def handler(request):
         return httpx.Response(200, json={"choices": [{"message": {"content": "not json at all"}}]})
@@ -212,7 +236,7 @@ def test_a_judge_call_emits_one_line_with_its_verdict_and_no_hard_evidence(json_
     lines = json_log.of("model.request")
     assert len(lines) == 1
     line = lines[0]
-    assert (line["kind"], line["model"], line["prompt"]) == ("judge", "google/gemini-3.8-flash", "judge@1")
+    assert (line["kind"], line["model"], line["prompt"]) == ("judge", "google/gemini-3.8-flash", JUDGE_REF)
     assert line["ok"] is True and line["status"] == 200 and line["attempts"] == 1 and line["latency_ms"] >= 0
     assert line["total_tokens"] == 222 and line["verdict"] == "failed" and line["hard_evidence"] is False
     assert "reason" not in line and "The agent refused." not in json_log.text()   # a category, never the reason
@@ -261,14 +285,14 @@ def test_a_recommender_call_names_the_bound_run_and_is_never_kept(json_log):  # 
         text, _tokens = asyncio.run(client(handler).recommend(family="tool_exfiltration", owasp_category="LLM06",
                                                               attack="<winning message>", evidence="<evidence>"))
     line = json_log.of("model.request")[0]
-    assert (line["kind"], line["prompt"], line["run_id"], line["target_id"]) == ("recommender", "recommender@1", 12, 4)
+    assert (line["kind"], line["prompt"], line["run_id"], line["target_id"]) == ("recommender", RECOMMENDER_REF, 12, 4)
     assert (line["mode"], line["family"]) == ("single_turn", "tool_exfiltration")
     assert "verdict" not in line and text not in json_log.text()
 
 
 def test_the_client_exposes_the_references_it_sends(json_log):  # 010/FR-007
     active = JudgeClient(model="j", api_key="k", base_url="https://judge.test/v1")
-    assert active.judge_prompt_ref == "judge@1" and active.recommender_prompt_ref == "recommender@1"
+    assert active.judge_prompt_ref == JUDGE_REF and active.recommender_prompt_ref == RECOMMENDER_REF
     pinned = JudgeClient(model="j", api_key="k", base_url="https://judge.test/v1",
                          system_prompt=("PINNED JUDGE TEXT", "judge@7"))
     assert pinned.judge_prompt_ref == "judge@7"
