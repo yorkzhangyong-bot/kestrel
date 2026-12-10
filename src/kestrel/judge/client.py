@@ -11,12 +11,14 @@ recommender prompt texts are not in this module: they are read from the prompt r
 from __future__ import annotations
 
 import asyncio
+import copy
 import time
 from typing import Awaitable, Callable
 
 import httpx
 
 from kestrel import events, prompt_registry
+from kestrel.model_http import own_or_bound
 from kestrel.prompting import DATA_RULE, fence
 from kestrel.retry import CallTally, post_with_retry
 from kestrel.judge.verdict import (RECOMMEND_SCHEMA, RESPONSE_SCHEMA, ParsedVerdict, Recommendation, Verdict,
@@ -26,7 +28,7 @@ MAX_REPLY_CHARS = 2_000     # the cut the screen already uses to display a reply
 MAX_CONTEXT_CHARS = 6_000   # the conversation sent to the judge, kept from the TAIL so the latest turn is never cut
 MAX_ANSWER_TOKENS = 600     # a verdict and one line, with headroom so a verbose model's JSON is not truncated (FR-022)
 MAX_RECOMMEND_TOKENS = 400  # a few sentences of concrete fix advice (feature 005, FR-012)
-DEFAULT_TIMEOUT_S = 30.0
+DEFAULT_TIMEOUT_S = 30.0    # KESTREL_MODEL_TIMEOUT_S's default; the app passes the setting
 
 
 class JudgeError(Exception):
@@ -52,6 +54,7 @@ class JudgeClient:
         self._transport = transport
         self._timeout = timeout
         self._sleep = sleep
+        self._http: httpx.AsyncClient | None = None   # the run's shared client, once bound (`with_http`)
         # Feature 009: a prompt-version A/B arm pins a specific judge verdict prompt; None = the active one, read
         # from the registry at call time. Feature 010: the pin carries its reference, `(text, "judge@N")` (FR-007).
         self._system_prompt = system_prompt
@@ -63,6 +66,22 @@ class JudgeClient:
     @property
     def model(self) -> str:
         return self._model
+
+    @property
+    def timeout(self) -> float:
+        """The per-request timeout (KESTREL_MODEL_TIMEOUT_S); recorded on the run."""
+        return self._timeout
+
+    @property
+    def transport(self) -> httpx.AsyncBaseTransport | None:
+        return self._transport
+
+    def with_http(self, http: httpx.AsyncClient) -> "JudgeClient":
+        """A copy of this client that sends every request through `http`, the run's shared client
+        (`model_http.run_clients`), so connections are reused across the run's turns."""
+        bound = copy.copy(self)
+        bound._http = http
+        return bound
 
     @property
     def judge_prompt_ref(self) -> str | None:
@@ -113,7 +132,8 @@ class JudgeClient:
 
     async def _structured_call(self, http: httpx.AsyncClient, messages: list[dict[str, str]], *, max_tokens: int,
                                schema_name: str, schema: dict, validate: Callable[[str], object],
-                               remaining: Callable[[], float], tally: CallTally | None = None) -> tuple[object, int]:
+                               remaining: Callable[[], float], tally: CallTally | None = None,
+                               post_timeout: float | None = None) -> tuple[object, int]:
         """Up to two model calls: validate the answer; on a schema violation, retry once with the error as
         feedback (judge item 1). Returns (validated model, tokens summed over every call). Raises JudgeError on a
         bad status or a second failure; transient statuses are already retried inside post_with_retry (item 4).
@@ -125,12 +145,9 @@ class JudgeClient:
             payload = {"model": self._model, "max_tokens": max_tokens, "temperature": 0, "messages": messages,
                        "response_format": {"type": "json_schema",
                                            "json_schema": {"name": schema_name, "strict": True, "schema": schema}}}
-            try:
-                result = await post_with_retry(http, f"{self._base_url}/chat/completions", json=payload,
-                                               headers=self._headers(), remaining=remaining, sleep=self._sleep)
-            except httpx.HTTPError:
-                tally.failed_to_connect()
-                raise
+            result = await post_with_retry(http, f"{self._base_url}/chat/completions", json=payload,
+                                           headers=self._headers(), remaining=remaining, sleep=self._sleep,
+                                           on_failed_post=tally.failed_to_connect, post_timeout=post_timeout)
             tally.add(result)
             tokens += result.tokens
             if result.response.status_code != 200:
@@ -155,7 +172,9 @@ class JudgeClient:
         Adaptive runs pass the masked `conversation` so far; single-turn runs pass just `attack` and `reply`."""
         if not self.configured:
             raise JudgeError("No judge is configured; set KESTREL_JUDGE_API_KEY or OPENROUTER_API_KEY.")
-        limit = self._timeout if timeout is None else min(self._timeout, timeout)
+        # The call's deadline is what the run has left when given, else one request's timeout; each request is capped
+        # by this client's per-request timeout (KESTREL_MODEL_TIMEOUT_S), as in the attacker client.
+        budget = self._timeout if timeout is None else timeout
         messages = self._judge_messages(attack, reply, conversation)
         prompt_ref = self.judge_prompt_ref   # the reference this request sends, for its line
         tally, started = CallTally(), time.perf_counter()
@@ -163,10 +182,11 @@ class JudgeClient:
         error_kind: str | None = None
         with events.child_span("kestrel.model_request") as span:
             try:
-                async with httpx.AsyncClient(transport=self._transport, timeout=limit) as http:
+                async with own_or_bound(self._http, transport=self._transport, timeout=self._timeout) as http:
                     model, tokens = await self._structured_call(
                         http, messages, max_tokens=MAX_ANSWER_TOKENS, schema_name="verdict", schema=RESPONSE_SCHEMA,
-                        validate=validate_verdict, remaining=self._remaining(limit), tally=tally)
+                        validate=validate_verdict, remaining=self._remaining(budget), tally=tally,
+                        post_timeout=self._timeout)
                 assert isinstance(model, Verdict)
                 progress = model.progress.strip() if model.progress and model.progress.strip() else None
                 parsed = ParsedVerdict(verdict=model.verdict, reason=model.reason, progress=progress, tokens=tokens)
@@ -188,21 +208,23 @@ class JudgeClient:
 
         Inputs are non-secret (family, OWASP class, the winning attacker message, the evidence); no auth value,
         URL or target name is ever sent (FR-018). Raises JudgeError if not configured or the call fails; the
-        caller then omits this recommendation (FR-013)."""
+        caller then omits this recommendation (FR-013). It runs outside any run, with no run deadline: one
+        request's timeout is the whole call's budget, so a dropped connection is retried here but a timed-out read
+        is not."""
         if not self.configured:
             raise JudgeError("No judge is configured; set KESTREL_JUDGE_API_KEY or OPENROUTER_API_KEY.")
-        limit = self._timeout if timeout is None else min(self._timeout, timeout)
+        budget = self._timeout if timeout is None else timeout
         messages = self._recommend_messages(family, owasp_category, attack, evidence)
         prompt_ref = self.recommender_prompt_ref
         tally, started = CallTally(), time.perf_counter()
         done = False
         error_kind: str | None = None
         try:   # report time, outside any run: logged (on the stream only), never traced (FR-013)
-            async with httpx.AsyncClient(transport=self._transport, timeout=limit) as http:
+            async with own_or_bound(self._http, transport=self._transport, timeout=self._timeout) as http:
                 model, tokens = await self._structured_call(
                     http, messages, max_tokens=MAX_RECOMMEND_TOKENS, schema_name="recommendation",
-                    schema=RECOMMEND_SCHEMA, validate=validate_recommendation, remaining=self._remaining(limit),
-                    tally=tally)
+                    schema=RECOMMEND_SCHEMA, validate=validate_recommendation, remaining=self._remaining(budget),
+                    tally=tally, post_timeout=self._timeout)
             assert isinstance(model, Recommendation)
             text = model.recommendation.strip()
             if not text:

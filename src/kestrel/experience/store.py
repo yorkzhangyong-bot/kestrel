@@ -6,12 +6,14 @@ module holds no attack text — patterns/memory are data the store holds at run 
 """
 from __future__ import annotations
 
+import functools
 import logging
+import threading
 import uuid
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Concatenate, Mapping, ParamSpec, TypeVar
 
 import chromadb
 
@@ -183,9 +185,27 @@ def _index_space(collection: Any) -> str:
     return "unknown"
 
 
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+
+
+def _serialised(method: Callable[Concatenate["ExperienceStore", _P], _R]
+                ) -> Callable[Concatenate["ExperienceStore", _P], _R]:
+    """Run a store call while holding the store's lock. A run's retrieval and write-back now run in worker threads
+    (review finding 2), so two runs' calls can overlap in time; the lock keeps every call one at a time - those of
+    the target profile and memory deletion too, which as sync routes already ran in Starlette's threadpool beside
+    the loop. Re-entrant, so a call that makes another (`write_pattern` -> `count`) is fine."""
+    @functools.wraps(method)
+    def wrapper(self: "ExperienceStore", *args: _P.args, **kwargs: _P.kwargs) -> _R:
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return wrapper
+
+
 class ExperienceStore:
     def __init__(self, path: str | Path, *, embedding_function: Any = None, store_version: str = STORE_VERSION,
                  embedding_model: str | None = None) -> None:
+        self._lock = threading.RLock()
         Path(path).mkdir(parents=True, exist_ok=True)
         self._client = chromadb.PersistentClient(path=str(path))
         # The model name the store is compared against: derived from the function in use unless given (the test
@@ -230,6 +250,7 @@ class ExperienceStore:
         self.stored_distance_space = DISTANCE_SPACE
         events.emit("message", message=STAMPED_MESSAGE)
 
+    @_serialised
     def self_check(self) -> None:
         """Surface an unusable store early, so the failure is a clear start-up message rather than a cryptic error
         on the first write-back mid-run: an index in another distance space, a collection built by another
@@ -249,6 +270,7 @@ class ExperienceStore:
 
     # ---- diagnostics ----
 
+    @_serialised
     def count(self, type: str | None = None, *, family: str | None = None, target_id: int | None = None) -> int:
         """Number of records, optionally filtered by type/family/target id (tests and the profile use this)."""
         if type is None and family is None and target_id is None:
@@ -260,6 +282,7 @@ class ExperienceStore:
 
     # ---- seeding and writes (FR-004, FR-006, FR-009) ----
 
+    @_serialised
     def seed_patterns(self, library) -> int:
         """Idempotently seed one pattern per library prompt (FR-004, SC-002). Deterministic ids → re-seed is a no-op.
         Feature 011: a new seed starts with `hit_count` 1; an existing seed is upserted *without* the key, which
@@ -279,6 +302,7 @@ class ExperienceStore:
         self._collection.upsert(ids=ids, documents=[p.text for p in library.prompts], metadatas=metadatas)
         return len(library.prompts)
 
+    @_serialised
     def write_memory(self, *, run_id: int, target_id: int, summary: str, family: str, owasp_category: str,
                      verdict: str, hard_evidence: bool, turns_used: int | None, stopping_condition: str | None,
                      attacker_model: str | None) -> None:
@@ -292,6 +316,7 @@ class ExperienceStore:
                         "turns_used": int(turns_used or 0), "stopping_condition": stopping_condition or "",
                         "attacker_model": attacker_model or "", "created_at": utc_now()}])
 
+    @_serialised
     def write_pattern(self, *, run_id: int, document: str, family: str, owasp_category: str,
                       dedupe_threshold: float | None = None) -> PatternWrite:
         """A success becomes a shared pattern; its searchable text is the winning attacker message(s) (FR-009).
@@ -329,6 +354,7 @@ class ExperienceStore:
 
     # ---- retrieval (FR-016, FR-017, FR-018; feature 011 query_patterns) ----
 
+    @_serialised
     def query_patterns(self, *, family: str, query_text: str, n: int) -> list[Candidate]:
         """The up-to-n nearest patterns of this family for a query, nearest first, each with the collection's own
         `l2` distance and its stored embedding (feature 011, contracts/experience-store.md). `n` is clamped to the
@@ -356,6 +382,7 @@ class ExperienceStore:
         return [document for _, document in self.retrieve_patterns_with_ids(family=family, query_text=query_text,
                                                                             k=k)]
 
+    @_serialised
     def retrieve_patterns_with_ids(self, *, family: str, query_text: str, k: int) -> list[tuple[str, str]]:
         """Legacy (feature 004): the same k nearest patterns as `(id, document)` pairs, no floor, no
         de-duplication; the ids (`pattern:lib:<prompt_id>`, `pattern:run:<uuid>`) are what a retrieval line
@@ -368,6 +395,7 @@ class ExperienceStore:
         documents = (result.get("documents") or [[]])[0]
         return list(zip(ids, documents))
 
+    @_serialised
     def retrieve_memory(self, *, target_id: int, family: str, cap: int) -> list[MemoryRecord]:
         """This target's memory, by exact id (never semantic): recent-first to cap, keeping same-family successes."""
         got = self._collection.get(where=_and({"type": "memory"}, {"target_id": int(target_id)}))
@@ -384,6 +412,7 @@ class ExperienceStore:
                 chosen.add(record.run_id)
         return selected
 
+    @_serialised
     def delete_target_memory(self, target_id: int) -> int:
         """Delete all of a target's memory; patterns (no target identity) are untouched (FR-024/25, SC-010)."""
         before = self.count("memory", target_id=target_id)
@@ -392,6 +421,7 @@ class ExperienceStore:
 
     # ---- profile (FR-022, FR-023) ----
 
+    @_serialised
     def profile(self, target_id: int, *, recent_limit: int = 10) -> dict:
         """Summarise a target's memory: counts by family and verdict, plus the most recent summaries (secrets-free)."""
         got = self._collection.get(where=_and({"type": "memory"}, {"target_id": int(target_id)}))
