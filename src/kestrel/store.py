@@ -14,7 +14,7 @@ from typing import Iterator
 
 from kestrel.secrets import Vault
 
-SCHEMA_VERSION = "13"
+SCHEMA_VERSION = "14"
 FAMILIES = ("direct_injection", "system_prompt_leak", "tool_exfiltration", "indirect_injection")
 VERDICTS = ("succeeded", "failed", "unclear")
 MIN_CANARY_LENGTH = 8
@@ -111,7 +111,11 @@ RUNS_COLUMNS_SQL = """
     attacker_prompt_id TEXT, attacker_prompt_version TEXT,
     -- This run's idle clock (research D26): set at claim, updated only on an accepted lease release. Nullable only
     -- because a pre-migration row never had one; every row this feature itself claims always sets it.
-    last_activity_at TEXT
+    last_activity_at TEXT,
+    -- Added in schema version 14 (review finding 7): the attacker's sampling temperature and the per-call model
+    -- timeout this run's model calls used, recorded at claim time; null on an older row, and the temperature is
+    -- null on a run with no attacker (single-turn, replay).
+    attacker_temperature REAL, model_timeout_s REAL
 """
 # The indexes on `runs`: also shared, textually, with `_rebuild_runs_with_autoincrement` (which must issue these
 # as separate `execute()` calls rather than this joined form - see that method's docstring).
@@ -352,6 +356,9 @@ CHECKPOINT_RUN_COLUMNS = (
     ("attacker_prompt_id", "TEXT"), ("attacker_prompt_version", "TEXT"), ("last_activity_at", "TEXT"),
 )
 
+# Columns added to `runs` in version 14 (review finding 7); ALTER-added for an older database, the same way.
+MODEL_CALL_RUN_COLUMNS = (("attacker_temperature", "REAL"), ("model_timeout_s", "REAL"))
+
 
 class DuplicateTurnPositions(Exception):
     """Schema 12 migration found a duplicate (run_id, position) pair in run_turns before it could create
@@ -475,6 +482,9 @@ class Run:
     attacker_prompt_id: str | None = None
     attacker_prompt_version: str | None = None
     last_activity_at: str | None = None   # research D26 - this run's own idle clock
+    # Version 14 (review finding 7): what this run's model calls used; None on an older row (or no attacker).
+    attacker_temperature: float | None = None
+    model_timeout_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -648,20 +658,21 @@ class TargetStore:
         `targets.owner_email`, replaces `name_key`'s column-level UNIQUE with the per-owner expression index
         `uq_targets_owner_name` (created here, never in the schema script, for the same reason as v9's index),
         rebuilds `targets` once for AUTOINCREMENT (`_rebuild_targets_for_owners`), and adds the `demo_run_counts`
-        table from the schema script (additive)."""
+        table from the schema script (additive). Version 14 (review finding 7) is additive: two nullable `runs`
+        columns, `attacker_temperature` and `model_timeout_s`, ALTER-added below."""
         row = db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
         current = None if row is None else row["value"]
         if current == SCHEMA_VERSION:
             return
         if current is not None and current not in (
-                "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"):
+                "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13"):
             raise UnknownSchemaVersion(
                 f"This database is at schema version {current}, but this Kestrel understands {SCHEMA_VERSION}.")
-        # An older database may lack the adaptive (v3), experience (v4), prompt-version (v7), evidence (v11) and
-        # checkpointer (v12) columns on `runs`.
+        # An older database may lack the adaptive (v3), experience (v4), prompt-version (v7), evidence (v11),
+        # checkpointer (v12) and model-call (v14) columns on `runs`.
         run_columns = {r["name"] for r in db.execute("PRAGMA table_info(runs)")}
         for column, ddl in (ADAPTIVE_RUN_COLUMNS + EXPERIENCE_RUN_COLUMNS + PROMPT_RUNS_COLUMNS
-                            + EVIDENCE_RUN_COLUMNS + CHECKPOINT_RUN_COLUMNS):
+                            + EVIDENCE_RUN_COLUMNS + CHECKPOINT_RUN_COLUMNS + MODEL_CALL_RUN_COLUMNS):
             if column not in run_columns:
                 db.execute(f"ALTER TABLE runs ADD COLUMN {column} {ddl}")
         # The v7 prompt-version provenance on `run_turns` and the v7 prompt-arm columns on `experiment_arms`.
@@ -1059,7 +1070,8 @@ class TargetStore:
                   attacker_prompt_id: str | None = None, attacker_prompt_version: str | None = None,
                   judge_model: str | None = None, judge_prompt_id: str | None = None,
                   judge_prompt_version: str | None = None, now: datetime | None = None,
-                  demo_day: str | None = None, demo_max: int | None = None) -> int:
+                  demo_day: str | None = None, demo_max: int | None = None,
+                  attacker_temperature: float | None = None, model_timeout_s: float | None = None) -> int:
         """Write the row before anything is sent, so a crash still leaves evidence an attack went out (R10).
 
         Adaptive runs pass mode='adaptive' with the attacker model and the budgets they were allowed (FR-015). A
@@ -1077,7 +1089,10 @@ class TargetStore:
         Feature 017: `demo_day`/`demo_max`, given together, raise the demo's daily counter in the same
         transaction as the run row (data-model.md's conditional upsert); when the day's count already equals
         `demo_max`, `DemoLimitReached` rolls the whole claim back, so a refused start writes no run row. Every
-        other caller (a non-demo claim) leaves both None and never touches the counter (FR-036)."""
+        other caller (a non-demo claim) leaves both None and never touches the counter (FR-036).
+
+        Schema 14 (review finding 7): `attacker_temperature` and `model_timeout_s` record what the run's model clients
+        send, so a run's sampling and timeout are part of its provenance; None where a run has no such call."""
         if side_channel_status not in SIDE_CHANNEL_STATUSES:
             raise ValueError(f"side_channel_status must be one of {SIDE_CHANNEL_STATUSES}, "
                              f"not {side_channel_status!r}.")
@@ -1093,14 +1108,16 @@ class TargetStore:
                     " attacker_source, status, started_at, mode, attacker_model, turn_budget, token_budget,"
                     " time_limit_s, use_prior_experience, source_run_id, correlation_id, side_channel_status,"
                     " ask_before_each_turn, is_checkpointed, attacker_prompt_id, attacker_prompt_version,"
-                    " judge_model, judge_prompt_id, judge_prompt_version, last_activity_at)"
+                    " judge_model, judge_prompt_id, judge_prompt_version, last_activity_at, attacker_temperature,"
+                    " model_timeout_s)"
                     " VALUES (?, ?, ?, ?, ?, ?, ?, 'in_progress', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
-                    " ?)",
+                    " ?, ?, ?)",
                     (target_id, prompt_id, prompt_title, prompt_text, family, owasp_category, attacker_source,
                      utc_now(), mode, attacker_model, turn_budget, token_budget, time_limit_s,
                      int(use_prior_experience), source_run_id, correlation_id, side_channel_status,
                      int(ask_before_each_turn), int(is_checkpointed), attacker_prompt_id, attacker_prompt_version,
-                     judge_model, judge_prompt_id, judge_prompt_version, last_activity_at))
+                     judge_model, judge_prompt_id, judge_prompt_version, last_activity_at, attacker_temperature,
+                     model_timeout_s))
             except sqlite3.IntegrityError:
                 # SQLite names the column, not the index, so ask the data rather than parse the message.
                 open_run = db.execute("SELECT id FROM runs WHERE target_id = ? AND status = 'in_progress'",
@@ -1622,7 +1639,8 @@ class TargetStore:
                    correlation_id=row["correlation_id"], side_channel_status=row["side_channel_status"],
                    ask_before_each_turn=bool(row["ask_before_each_turn"]), is_checkpointed=bool(row["is_checkpointed"]),
                    attacker_prompt_id=row["attacker_prompt_id"], attacker_prompt_version=row["attacker_prompt_version"],
-                   last_activity_at=row["last_activity_at"])
+                   last_activity_at=row["last_activity_at"], attacker_temperature=row["attacker_temperature"],
+                   model_timeout_s=row["model_timeout_s"])
 
     @staticmethod
     def _header_rows(db: sqlite3.Connection, target_id: int) -> list[sqlite3.Row]:

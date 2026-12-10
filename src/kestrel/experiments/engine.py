@@ -29,10 +29,11 @@ async def run_experiment(store: TargetStore, *, experiment_id: int, settings, li
     """Execute an experiment to completion, writing every outcome to the store. Returns nothing (read the DB)."""
     make_judge = make_judge or (lambda model, system_prompt=None: JudgeClient(
         model=model, api_key=settings.judge_api_key, base_url=settings.judge_base_url, transport=transport,
-        system_prompt=system_prompt))
+        system_prompt=system_prompt, timeout=settings.model_timeout_s))
     make_attacker = make_attacker or (lambda model, system_overrides=None: AttackerClient(
         model=model, api_key=settings.attacker_api_key, base_url=settings.attacker_base_url, transport=transport,
-        system_overrides=system_overrides))
+        system_overrides=system_overrides, temperature=settings.attacker_temperature,
+        timeout=settings.model_timeout_s))
     experiment = store.get_experiment(experiment_id)
     target = store.get_target(experiment.target_id)
     canaries = store.list_canaries(target.id)

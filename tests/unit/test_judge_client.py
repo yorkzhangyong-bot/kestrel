@@ -225,7 +225,8 @@ def test_the_timeout_passed_in_is_honoured():
     """runs.py shortens this to what is left of the 90-second deadline (FR-013)."""
     sink = {}
     judge(client(content_handler(sink), timeout=5.0))
-    assert sink["timeout"]["read"] == 5.0
+    # Each post gets the time left of the call as its own timeout (review finding 7): at most what was passed.
+    assert sink["timeout"]["read"] == pytest.approx(5.0, abs=0.1)
 
 
 # ---- feature 010: one model.request line per logical call, and the prompt references the client sends ----

@@ -198,7 +198,8 @@ def test_an_empty_message_is_logged_with_diagnostics(json_log):
 def test_the_timeout_passed_in_is_honoured():
     sink = {}
     ask(client(returns(sink=sink), timeout=5.0))
-    assert sink["timeout"]["read"] == 5.0
+    # Each post gets the time left of the call as its own timeout (review finding 7): at most what was passed.
+    assert sink["timeout"]["read"] == pytest.approx(5.0, abs=0.1)
 
 
 # ---- feature 010: one model.request line per logical call, and the prompt reference the client sends ----
@@ -258,7 +259,8 @@ def test_an_unreachable_model_logs_the_transport_error_class(json_log):  # 010/F
     with pytest.raises(AttackerError):
         _ask_logged(handler)
     line = json_log.of("model.request")[0]
-    assert line["error"] == "ConnectError" and line["status"] is None and line["attempts"] == 1
+    # A dropped connection is retried once (review finding 7), and both failed posts count as attempts.
+    assert line["error"] == "ConnectError" and line["status"] is None and line["attempts"] == 2
     assert "private address" not in json_log.text()
 
 

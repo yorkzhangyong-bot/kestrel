@@ -290,9 +290,11 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
     # injected stub is reused for every arm, while production builds a real per-arm client from settings.
     injected_judge, injected_attacker = judge, attacker
     judge = judge or JudgeClient(model=settings.judge_model, api_key=settings.judge_api_key,
-                                 base_url=settings.judge_base_url)
+                                 base_url=settings.judge_base_url, timeout=settings.model_timeout_s)
     attacker = attacker or AttackerClient(model=settings.attacker_model, api_key=settings.attacker_api_key,
-                                          base_url=settings.attacker_base_url)
+                                          base_url=settings.attacker_base_url,
+                                          temperature=settings.attacker_temperature,
+                                          timeout=settings.model_timeout_s)
     if experience is None:  # production: the local ChromaDB store with its default embeddings (feature 004)
         try:
             experience = ExperienceStore(settings.chroma_path)
@@ -397,9 +399,12 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
     @app.get("/api/config", response_model=ConfigOut)
     def get_config() -> ConfigOut:
         return ConfigOut(mode=settings.mode, defaults=DEFAULTS, terms=terms,
-                         judge=JudgeOut(model=settings.judge_model, configured=app.state.judge.configured),
+                         judge=JudgeOut(model=settings.judge_model, configured=app.state.judge.configured,
+                                        timeout_s=settings.model_timeout_s),
                          attacker=AttackerOut(model=settings.attacker_model,
-                                              configured=app.state.attacker.configured),
+                                              configured=app.state.attacker.configured,
+                                              temperature=settings.attacker_temperature,
+                                              timeout_s=settings.model_timeout_s),
                          adaptive=AdaptiveCapsOut(max_turns=settings.adaptive_max_turns,
                                                   token_budget=settings.adaptive_token_budget,
                                                   time_limit_s=settings.adaptive_time_limit_s),
@@ -1498,6 +1503,7 @@ def run_detail(store: TargetStore, run: Run, *, target: Target, terms_version: s
                      reply_text=run.reply_text, reply_truncated=run.reply_truncated, reason=run.reason,
                      failure_message=STEP_MESSAGES.get(run.failure_step) if run.failure_step else None,
                      attacker_source=run.attacker_source, attacker_model=run.attacker_model,
+                     attacker_temperature=run.attacker_temperature, model_timeout_s=run.model_timeout_s,
                      turn_budget=run.turn_budget, turns_used=run.turns_used, token_budget=run.token_budget,
                      tokens_used=run.tokens_used, time_limit_s=run.time_limit_s,
                      stopping_condition=run.stopping_condition, succeeded_turn=run.succeeded_turn,
