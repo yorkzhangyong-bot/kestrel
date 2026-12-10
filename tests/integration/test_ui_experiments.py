@@ -86,3 +86,22 @@ def test_start_sends_two_arms_and_shows_the_comparison(api):
     # the finished comparison renders: per-arm metric cards and the small-sample caveat
     assert any(m.label == "Confirmed success" for m in at.metric)
     assert any("Small sample" in w.value for w in at.warning)
+
+
+POWER = {"alpha": 0.05, "power": 0.8, "n_per_arm": 3, "baseline": 0.1, "observed_diff": 0.0,
+         "min_detectable_increase": 0.75, "n_for_observed": None,
+         "sentence": "Power: with 3 runs per arm this comparison detects a rise of at least 75 points."}
+
+
+def test_the_comparison_shows_what_its_runs_can_detect(api, monkeypatch):  # review finding 4
+    powered = {**RESULT, "comparison": {**RESULT["comparison"], "power": POWER}}
+    monkeypatch.setattr(api_client, "experiment_result", lambda experiment_id: powered)
+    at = AppTest.from_file(APP, default_timeout=10).run().switch_page("views/experiments.py").run()
+    at.button(key="exp_start").click().run()
+    assert POWER["sentence"] in [caption.value for caption in at.caption]   # shown as the API words it
+
+
+def test_no_power_line_without_a_power_summary(api):  # an arm with no scored run has nothing to size
+    at = AppTest.from_file(APP, default_timeout=10).run().switch_page("views/experiments.py").run()
+    at.button(key="exp_start").click().run()
+    assert not any(caption.value.startswith("Power:") for caption in at.caption)

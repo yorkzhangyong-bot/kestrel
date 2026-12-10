@@ -71,6 +71,9 @@ def test_create_status_result_happy_path(make_client):
         assert "confirmed" in arm and "suspected" in arm          # split, never conflated (SC-002)
     assert result["comparison"]["confirmed"]["small_sample"] is True
     assert any("retrieval" in d for d in result["diff"])          # the recorded arm diff (FR-003)
+    # Review finding 4: what two runs per arm can detect, as numbers and as the one sentence the page shows.
+    power = result["comparison"]["power"]
+    assert power["n_per_arm"] == 2 and power["sentence"].startswith("Power: with 2 runs per arm")
 
 
 def test_unknown_target_is_404(make_client):

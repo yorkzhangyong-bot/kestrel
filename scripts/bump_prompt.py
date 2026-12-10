@@ -86,6 +86,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if not drifted else 1
         path = bump(args.prompt_id)
         print(f"Created {path}. Edit it, then run: python scripts/bump_prompt.py {args.prompt_id} --lock")
+        if args.prompt_id == pr.JUDGE_ID:   # review finding 4: a judge version ships with its own measurement
+            print("Then measure it: uv run pytest -m judge_eval tests/eval/test_judge_accuracy.py --judge-version "
+                  f"{pr.parse_prompt_file(path).version}, and commit the report under tests/eval/report/.")
         return 0
     except BumpError as error:
         print(f"error: {error}", file=sys.stderr)
