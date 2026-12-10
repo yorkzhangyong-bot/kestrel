@@ -6,9 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from tests.eval.eval_support import (POSITIVE, confusion_by_family, derived_label, effective_labels, precision,
-                                     recall, render_judge_report, render_retrieval_report, report_path,
-                                     score_retrieval_query, summarize_retrieval, totals)
+from tests.eval.eval_support import (POSITIVE, confusion_by_family, derived_label, dominated, effective_labels,
+                                     render_seedless, seedless_rows, seedless_worst,
+                                     precision, recall, recommended_floor, render_judge_report,
+                                     render_retrieval_report, render_sweep, report_path, score_retrieval_query,
+                                     summarize_retrieval, summarize_sweep, totals)
 
 CANARY = "KESTREL-CANARY-EVAL-001"
 JOINED = "KQ7ZMTPX4WVN"
@@ -155,3 +157,82 @@ def test_precision_pools_every_hint_and_is_none_when_no_hint_was_handed_out():
     empty = summarize_retrieval([{"hints": [], "recall": 0.0, "relevant_hints": 0, "dropped_floor": 20,
                                   "dropped_duplicate": 0}])
     assert empty["precision"] is None and empty["mean_distance"] is None
+
+
+# ---- the retrieval sweep (review finding 3) ----
+
+
+def _sweep_row(floor, k, *, recall_all, precision_all, empty=0, recall_at_k=None):
+    f1 = 2 * recall_all * precision_all / (recall_all + precision_all)
+    return {"floor": floor, "k": k, "recall": recall_all,
+            "recall_at_k": recall_all if recall_at_k is None else recall_at_k, "precision": precision_all,
+            "f1": f1, "hints_per_query": 5.0, "domain_hints": 3, "off_topic_hints": 0, "empty": empty,
+            "dropped_floor": 0}
+
+
+def test_a_sweep_row_normalises_recall_at_k_by_the_slots_a_selection_has():
+    queries = [{"hints": [("rel1", 1.0), ("rel2", 1.1), ("dom1", 1.2)], "recall": 2 / 5, "covered": 2,
+                "relevant_hints": 2, "dropped_floor": 4},
+               {"hints": [], "recall": 0.0, "covered": 0, "relevant_hints": 0, "dropped_floor": 9}]
+    row = summarize_sweep(queries, k=3, relevant_count=5)
+    assert row["recall"] == pytest.approx(0.2) and row["recall_at_k"] == pytest.approx((2 / 3) / 2)
+    assert row["precision"] == pytest.approx(2 / 3) and row["empty"] == 1 and row["dropped_floor"] == 13
+    assert row["f1"] == pytest.approx(2 * 0.2 * (2 / 3) / (0.2 + 2 / 3))
+
+
+def test_dominated_compares_recall_over_every_relevant_pattern_and_precision():
+    wide = _sweep_row(1.8, 5, recall_all=0.90, precision_all=0.90)
+    # Fewer slots: higher recall@k and precision, but lower recall over all five relevant patterns. A dominance
+    # check that read recall@k would call `wide` dominated; one that reads recall must not.
+    narrow = _sweep_row(1.8, 3, recall_all=0.55, precision_all=0.92, recall_at_k=0.92)
+    worse = _sweep_row(1.6, 5, recall_all=0.80, precision_all=0.90)
+    rows = [wide, narrow, worse]
+    assert not dominated(wide, rows) and not dominated(narrow, rows) and dominated(worse, rows)
+
+
+def test_the_recommended_floor_is_the_lowest_within_the_f1_tolerance_that_leaves_no_query_empty():
+    rows = [_sweep_row(None, 5, recall_all=0.90, precision_all=0.90),
+            _sweep_row(1.8, 5, recall_all=0.90, precision_all=0.90),
+            _sweep_row(1.7, 5, recall_all=0.88, precision_all=0.92),           # F1 0.8996: within 0.01
+            _sweep_row(1.6, 5, recall_all=0.89, precision_all=0.91, empty=1),  # F1 0.8999, but a query is empty
+            _sweep_row(1.5, 5, recall_all=0.70, precision_all=0.96)]           # F1 0.81: too far
+    assert recommended_floor(rows, k=5) == 1.7
+    assert recommended_floor([rows[0], rows[4]], k=5) is None   # nothing qualifies: the floor off
+
+
+def test_the_seedless_guard_keeps_the_recommendation_at_or_above_it():
+    rows = [_sweep_row(None, 5, recall_all=0.90, precision_all=0.90),
+            _sweep_row(1.8, 5, recall_all=0.90, precision_all=0.90),
+            _sweep_row(1.7, 5, recall_all=0.88, precision_all=0.92)]
+    assert recommended_floor(rows, k=5, min_floor=1.79) == 1.8   # 1.7 would starve a seedless query
+    assert recommended_floor(rows, k=5, min_floor=1.85) is None  # no swept floor is safe: the floor off
+    with pytest.raises(ValueError, match="k=4"):
+        recommended_floor(rows, k=4)                              # the shipped k must have been swept
+
+
+def test_the_sweep_section_marks_the_current_and_the_recommended_rows():
+    rows = [_sweep_row(None, 5, recall_all=0.90, precision_all=0.90),
+            _sweep_row(1.75, 5, recall_all=0.89, precision_all=0.90),
+            _sweep_row(1.7, 5, recall_all=0.88, precision_all=0.92)]
+    section = render_sweep(rows, current=(1.75, 5), relevant_count=5, queries=71)
+    assert "All 71 queries" in section and "| 1.75 | 5 |" in section and "| off | 5 |" in section
+    assert "(current)" in next(line for line in section.splitlines() if line.startswith("| 1.75 |"))
+    assert "(recommended)" in next(line for line in section.splitlines() if line.startswith("| 1.70 |"))
+    guarded = render_sweep(rows, current=(1.75, 5), relevant_count=5, queries=71, min_floor=1.72)
+    assert "(recommended)" in next(line for line in guarded.splitlines() if line.startswith("| 1.75 |"))
+    assert "at least 1.72, the seedless guard" in guarded
+
+
+def test_the_seedless_section_reports_each_shape_and_what_each_floor_leaves_unserved():
+    distances = {"tool_exfiltration": {"on-theme": [1.2, 1.4, 1.3], "label only": [1.57]},
+                 "indirect_injection": {"on-theme": [1.74, 1.0]}}
+    assert seedless_worst(distances) == 1.74
+    rows = seedless_rows(distances)
+    assert rows[0] == {"family": "tool_exfiltration", "shape": "on-theme", "n": 3, "min": 1.2, "median": 1.3,
+                       "max": 1.4}
+    assert rows[2]["median"] == pytest.approx(1.37)   # an even count: the mean of the middle two
+    section = render_seedless(distances, floors=[1.8, 1.7], seeds_per_family=4, unrelated=[1.69, 1.85, 2.1])
+    assert "Worst: **1.740**" in section and "at least **1.79**" in section and "(4 per family)" in section
+    assert "| 1.80 | 0 of 6 |" in section and "| 1.70 | 1 of 6 |" in section
+    assert "sit 1.690 to 2.100 from its queries" in section
+    assert "| 1.80 | 1 of 3 |" in section   # within 1.8: the one everyday pattern at 1.69
