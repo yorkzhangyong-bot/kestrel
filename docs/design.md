@@ -101,8 +101,9 @@ The MVP covers two attack families, one target, one report, an attack-pattern ve
 - Two self-hosted open-source vulnerable agents as comparison targets (legal to attack, deployed locally): [Damn Vulnerable LLM Agent](https://github.com/ReversecLabs/damn-vulnerable-llm-agent) (Reversec Labs, formerly WithSecure; a LangChain ReAct banking agent with tools, built for Thought/Action/Observation injection and tool misuse) and [AIGoat](https://github.com/AISecurityConsortium/AIGoat) (AI Security Consortium; deliberately vulnerable app with prompt injection, RAG poisoning, agent and MCP labs mapped to the OWASP LLM Top 10, runs fully locally). Enables cross-target score comparison in the report
 - LLM judge validated against a few hundred hand-labelled attack/response pairs, with agreement rate reported
   *(Status, 2026-12: the golden set has 80 rows, labelled by one person — the evidence rows by the deterministic
-  check, the rest by hand — and every judge prompt version is scored against it (`tests/eval/report/`); a second
-  labeller, an agreement statistic and a larger set are still to come.)*
+  check, the rest by hand — and every judge prompt version is scored against it (`tests/eval/report/`). The tooling
+  for a second labeller and a larger set is in place (`scripts/judge_labelling.py`; the report gives Cohen's kappa
+  once second labels exist); the second labels and the larger set are still to come.)*
 - Fine-tuned small classifier replacing the frontier judge, reporting agreement rate and cost ratio
 - Report with OWASP mapping and risk score, including a score comparison across two runs
 - Streamlit UI on top of FastAPI: register a target, launch an assessment, watch run status live, and view the score and before/after comparison between runs
