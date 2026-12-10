@@ -6,6 +6,7 @@ import pytest
 
 from kestrel import prompt_registry as pr
 from kestrel.store import FAMILIES
+from tests.support import active_prompt_versions
 
 FEATURE = "009"
 
@@ -19,8 +20,8 @@ EXPECTED_IDS = {
     # Feature 013 (013/SC-008): the planting template the two injection families fill per run.
     "override_task",
 }
-# Feature 013: the attacker prompts the planted-task families got a new version of (contracts/prompts.md).
-BUMPED_IDS = {"attacker:direct_injection", "attacker:indirect_injection"}
+# Read from the lock, never written here, so a later prompt bump cannot make this test stale.
+ACTIVE_VERSIONS = active_prompt_versions()
 
 
 def _write(directory: Path, prompt_id: str, version: str, text: str) -> Path:
@@ -32,7 +33,7 @@ def _write(directory: Path, prompt_id: str, version: str, text: str) -> Path:
 def test_registry_lists_every_kind_at_its_active_version():  # 009/FR-001, 009/FR-002, 013/SC-008
     entries = pr.registry()
     assert {e.id for e in entries} == EXPECTED_IDS
-    assert all(e.version == ("2" if e.id in BUMPED_IDS else "1") for e in entries)
+    assert all(e.version == ACTIVE_VERSIONS[e.id] for e in entries)
     assert all(e.text and e.fingerprint == pr.fingerprint(e.text) for e in entries)
 
 

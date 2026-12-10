@@ -8,6 +8,7 @@ import asyncio
 import pytest
 from cryptography.fernet import Fernet
 
+from kestrel import prompt_registry
 from kestrel.attack.graph import run_adaptive
 from kestrel.attacks.library import AttackPrompt
 from kestrel.connection.tester import ResolvedSettings, TestOutcome as Outcome
@@ -85,7 +86,8 @@ def test_an_adaptive_run_records_the_references_its_clients_used(store, target):
 def test_a_client_double_without_the_accessor_falls_back_to_the_active_version(store, target):  # FR-007, SC-005
     run = adaptive(store, target)
     turns, verdict = provenance(store, run)
-    assert turns == [(None, None, "judge", "1"), ("attacker:system_prompt_leak", "1", "judge", "1")]
+    attacker = prompt_registry.active_version("attacker:system_prompt_leak")   # whatever version is active
+    assert turns == [(None, None, "judge", "1"), ("attacker:system_prompt_leak", attacker, "judge", "1")]
     assert verdict == ("judge", "1")
 
 

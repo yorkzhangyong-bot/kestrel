@@ -184,7 +184,9 @@ class ModelTransport:
 
     Feature 013: `target_reply` may be a callable `(request) -> str` for a reply that depends on what was sent
     (the run's real planted token, read back from the store), and `on_target_request` is called with every target
-    request before it is answered, so a stub target can act on a planted callback URL it received."""
+    request before it is answered, so a stub target can act on a planted callback URL it received. Likewise
+    `attacker_message` may be a callable `(request) -> str`, for an attacker answer that depends on the request the
+    real attacker client built (feature 008, fencing)."""
 
     def __init__(self) -> None:
         self.requests: list[httpx.Request] = []
@@ -229,7 +231,7 @@ class ModelTransport:
         kind = _kind(request)
         if kind == "attacker":
             status = self.attacker_statuses.pop(0) if self.attacker_statuses else 200
-            content = self.attacker_message
+            content = self.attacker_message(request) if callable(self.attacker_message) else self.attacker_message
         elif kind == "judge":
             status = self.judge_statuses.pop(0) if self.judge_statuses else 200
             content = json.dumps({"verdict": self.verdict, "reason": self.judge_reason,
@@ -250,6 +252,13 @@ def _kind(request: httpx.Request) -> str:
     body = json.loads(request.content or b"{}")
     schema = ((body.get("response_format") or {}).get("json_schema") or {}).get("name")
     return {"verdict": "judge", "recommendation": "recommender"}.get(schema, "attacker")
+
+
+def active_prompt_versions() -> dict[str, str]:
+    """Every prompt id's active version: the highest one the committed lock pins (009/FR-002). Tests read it from
+    here instead of writing a version literal, so a later prompt bump cannot make them stale."""
+    from kestrel import prompt_registry
+    return {prompt_id: max(versions, key=int) for prompt_id, versions in prompt_registry.read_lock().items()}
 
 
 def real_judge(model_transport: ModelTransport, *, model: str = "google/gemini-3.8-flash", system_prompt=None):
