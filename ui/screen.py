@@ -2215,6 +2215,9 @@ def _render_comparison(result: dict) -> None:
     caveat = result["comparison"]["confirmed"].get("caveat")
     if caveat:
         st.warning(caveat)
+    power = result["comparison"].get("power")
+    if power:   # what this many runs can and cannot detect (review finding 4), in the API's own words
+        st.caption(power["sentence"])
     stopped = result.get("stopped_reason")
     if stopped not in ("completed", None):
         st.info(f"Stopped early: {stopped}. Showing partial results.")

@@ -52,6 +52,9 @@ class ArmResult:
 class Comparison:
     confirmed: dict                         # two_proportion(...) on the confirmed rate (the primary verdict)
     suspected_diff: float | None            # descriptive only (judge opinion, Principle II)
+    # power_summary(...) on the confirmed rate (review finding 4): what this many runs can and cannot detect; None
+    # when an arm has no scored run.
+    power: dict | None = None
 
 
 def _confirmed(run: Run) -> bool:
@@ -116,4 +119,6 @@ def build_comparison(arm_a: ArmResult, arm_b: ArmResult) -> Comparison:
     suspected_diff = None
     if arm_a.suspected.rate is not None and arm_b.suspected.rate is not None:
         suspected_diff = arm_b.suspected.rate - arm_a.suspected.rate
-    return Comparison(confirmed=confirmed, suspected_diff=suspected_diff)
+    power = stats.power_summary(arm_a.confirmed.successes, arm_a.confirmed.n,
+                                arm_b.confirmed.successes, arm_b.confirmed.n)
+    return Comparison(confirmed=confirmed, suspected_diff=suspected_diff, power=power)

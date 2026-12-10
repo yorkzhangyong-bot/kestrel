@@ -28,13 +28,15 @@ from kestrel import prompt_registry
 from kestrel.attacks.library import FAMILIES
 from kestrel.judge.client import JudgeClient
 from kestrel.settings import load_settings
-from tests.eval.eval_support import (POSITIVE, confusion_by_family, derived_label, effective_labels, judge_rows,
-                                     recall, render_judge_report, report_path, totals, verdicts_and_errors)
+from tests.eval.eval_support import (POSITIVE, agreement, confusion_by_family, derived_label, effective_labels,
+                                     judge_rows, recall, render_judge_report, report_path, totals,
+                                     verdicts_and_errors)
 
 FEATURE = "002"
 pytestmark = pytest.mark.judge_eval
 
 SAMPLES = Path(__file__).resolve().parent / "judge_samples.json"
+SECOND_LABELS = Path(__file__).resolve().parent / "judge_second_labels.json"   # ids and labels only, no text
 REPORT_DIR = Path(__file__).resolve().parent / "report"
 DEFAULT_MIN_RECALL = 0.8
 
@@ -84,9 +86,10 @@ def test_judge_accuracy_on_the_golden_set(capsys, judge_version):
     min_recall = _min_recall()
     gate = (min_recall, recall(overall) >= min_recall)
 
+    second = json.loads(SECOND_LABELS.read_text(encoding="utf-8")) if SECOND_LABELS.exists() else {}
     report = render_judge_report(judge_ref=judge_ref, labelled=len(rows), by_family=by_family, overall=overall,
                                  unclear_rate=f"{len(unclear)}/{len(rows)}", errored=errored, ambiguous=ambiguous,
-                                 rows=rows, verdicts=verdicts, gate=gate)
+                                 rows=rows, verdicts=verdicts, gate=gate, second_labeller=agreement(rows, second))
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     path = report_path(REPORT_DIR, "judge-eval")
     path.write_text(report, encoding="utf-8")

@@ -1,0 +1,6 @@
+{
+  "_note": "A second, independent labeller's labels for the judge-accuracy golden set, by row id: ids and labels only, never attack or reply text. Written by scripts/judge_labelling.py import; the judge evaluation reports Cohen's kappa against the first labels from it.",
+  "labeller": null,
+  "labelled_at": null,
+  "labels": {}
+}

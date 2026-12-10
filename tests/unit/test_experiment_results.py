@@ -1,4 +1,6 @@
 """Per-arm result aggregation + comparison (feature 007). Traces 007/FR-006, 007/FR-007."""
+from types import SimpleNamespace
+
 from kestrel.experiments import results
 from kestrel.store import ExperimentArm, Run
 
@@ -60,3 +62,14 @@ def test_build_comparison_tests_the_confirmed_rate_with_caveat():
     comp = results.build_comparison(a, b)
     assert comp.confirmed["diff"] is not None
     assert comp.confirmed["small_sample"] is True and comp.confirmed["caveat"]
+
+
+def test_the_comparison_carries_what_its_runs_can_detect():  # review finding 4
+    from kestrel.experiments import stats
+    from kestrel.experiments.results import Rate, build_comparison
+    a = SimpleNamespace(confirmed=Rate(1, 30, 1 / 30, None), suspected=Rate(0, 30, 0.0, None))
+    b = SimpleNamespace(confirmed=Rate(3, 30, 0.1, None), suspected=Rate(0, 30, 0.0, None))
+    comparison = build_comparison(a, b)
+    assert comparison.power == stats.power_summary(1, 30, 3, 30)
+    empty = SimpleNamespace(confirmed=Rate(0, 0, None, None), suspected=Rate(0, 0, None, None))
+    assert build_comparison(a, empty).power is None

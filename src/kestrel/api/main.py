@@ -43,7 +43,7 @@ from kestrel.experience.store import (EMBEDDING_MODEL_MISMATCH_MESSAGE, SPACE_MI
 from kestrel.experiments import pricing as exp_pricing
 from kestrel.experiments import results as exp_results
 from kestrel.experiments.engine import run_experiment
-from kestrel.report.experiment import build_experiment_report, render_experiment_markdown
+from kestrel.report.experiment import build_experiment_report, power_sentence, render_experiment_markdown
 from kestrel.report.model import build_report
 from kestrel.report.recommend import recommendations_for
 from kestrel.report.render import render_html, render_markdown
@@ -1609,7 +1609,9 @@ def _experiment_result(store: TargetStore, settings: Settings, experiment) -> Ex
         diff=experiment_diff(by_label["A"], by_label["B"]),
         order=_order_text(experiment), warming=_warming_text(experiment),
         arms=[_arm_result_out(result) for result in arm_results],
-        comparison=ComparisonOut(confirmed=comparison.confirmed, suspected_diff=comparison.suspected_diff))
+        comparison=ComparisonOut(confirmed=comparison.confirmed, suspected_diff=comparison.suspected_diff,
+                                 power=(None if comparison.power is None
+                                        else {**comparison.power, "sentence": power_sentence(comparison.power)})))
 
 
 def _order_text(experiment) -> str:
