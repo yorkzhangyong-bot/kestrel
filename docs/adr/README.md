@@ -27,6 +27,7 @@ for requirements.
 - [0017](0017-streamlit-ui-redesign-part-2-016-run-view-labels.md) 2026-12-01 — **Streamlit UI redesign, part 2 (016): the run view, the labels, the Results and Experiments extras**: one verdict vocabulary, the HTML badge, the banner and run-view rules, the runs table selection, the heat map and the browser suite's locators.
 - [0018](0018-login-and-per-user-targets-017.md) 2026-12-02 — **Login and per-user targets (017)**: the API as identity authority, dependencies before body validation, 404-alike visibility, schema v13, the demo guard and count, the AppTest identity seam.
 - [0019](0019-external-review-round-1.md) 2026-12-09 — **External review, round 1**: seven findings and their fixes; version literals go stale, the judge's JSON cue, offloading, the floor sweep.
+- [0020](0020-a-page-switch-stops-the-running-script.md) 2026-12-20 — **A page switch stops the running script; a finished run is not a recorded run (#89 to #94)**: the console re-reads the run list on every page load, runners keep their bookkeeping inside the spinner, e2e waits for `memory_written` and `run.end`, tests never rely on a shared default.
 
 ## Adding a record
 
