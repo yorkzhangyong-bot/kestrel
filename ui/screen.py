@@ -1442,7 +1442,7 @@ def _render_recent_runs(runs: list[dict]) -> None:
         st.markdown("**:material/history: Recent runs**")
         for run in attention_first(runs)[:RECENT_RUNS]:
             label = verdict_label(run) or IN_PROGRESS_TEXT
-            st.button(f"{_when(run)} · {run['prompt_title']} · {label}", key=f"recent_run_{run['id']}",
+            st.button(f"{_when(run)} · {run['prompt_title']} · {label}", key=f"recent_pick_{run['id']}",
                       on_click=open_recent_run, args=(run["id"],), width="stretch")
 
 
