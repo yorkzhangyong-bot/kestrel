@@ -59,6 +59,18 @@ export class RedesignApp extends KestrelApp {
     return labels;
   }
 
+  /**
+   * Pick a target by its label in the Experiments page's target selectbox (the same click + ArrowDown as above).
+   * Its default is the first target by name, which can be another test's: every test shares one database and CI
+   * runs two workers (#94).
+   */
+  async selectExperimentTarget(label: string): Promise<void> {
+    await this.experimentTargetSelect.click();
+    await this.experimentTargetSelect.press('ArrowDown');
+    await this.screen.getByRole('option', { name: label, exact: true }).click();
+    await expect(this.experimentTargetSelect).toHaveValue(label);
+  }
+
   /** One headline metric card's value, located by its label. */
   metricCard(label: string): Locator {
     return this.screen

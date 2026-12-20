@@ -902,6 +902,8 @@ test('20. carries the Experiments form and the past-experiments list [FR-013, FR
   await app.openPage('Experiments');
 
   await expect(page.getByText(/New experiment/).first()).toBeVisible();
+  // The picker defaults to the first target by name, which can be another test's (#94): pick this test's own.
+  await app.selectExperimentTarget(target.name);
   await expect(page.getByRole('combobox', { name: 'Experiment target', exact: true })).toHaveValue(target.name);
   await expect(app.experimentsMode).toBeVisible();
   await expect(app.experimentsMode.getByRole('radio', { name: 'Adaptive', exact: true })).toBeChecked();

@@ -621,7 +621,8 @@ def load_prompts(family: str) -> list[dict]:
 
 
 def load_runs(target_id: int) -> list[dict]:
-    """Runs for the selected target, cached until a new run or a target change clears them (FR-028)."""
+    """Runs for the selected target, cached until a new run or a target change clears them (FR-028), and re-read
+    on every page load (refresh_runs)."""
     if st.session_state.get("runs") is None:
         try:
             st.session_state["runs"] = api_client.list_runs(target_id)
@@ -631,15 +632,39 @@ def load_runs(target_id: int) -> list[dict]:
     return st.session_state["runs"]
 
 
+def refresh_runs() -> None:
+    """Re-read the loaded target's runs on every page load (#89, #90), so a run that finished while the user
+    looked at another page shows on the next one. An action reloads the list after its request returns, but a
+    page switch while the request is in flight stops that script run at its next element (Streamlit's
+    runner.fastReruns), and the session would keep the list from before the action until a target change. The
+    Runs table is re-keyed only when its row order changed, as reload_runs does for an action (review round 1,
+    finding 3): a list whose rows only changed state keeps the table's key and so its selection."""
+    target_id, cached = loaded_id(), st.session_state.get("runs")
+    if target_id is None or cached is None:
+        return   # nothing cached: load_runs reads the list on first use
+    try:
+        fresh = api_client.list_runs(target_id)
+    except api_client.ApiError:
+        return   # keep the last list read; the page's own calls report an unreachable API
+    if fresh == cached:
+        return
+    if [r["id"] for r in attention_first(fresh)] != [r["id"] for r in attention_first(cached)]:
+        st.session_state["runs_table_epoch"] = st.session_state.get("runs_table_epoch", 0) + 1
+        st.session_state["runs_table_prev"] = []
+    st.session_state["runs"] = fresh
+
+
 def bootstrap() -> tuple[dict, list[dict], list[dict]] | None:
     """The bootstrap every page shares, run by the entry point before the navigation (016/FR-009): the
-    configuration (None stops the page), the form state, the targets and the families."""
+    configuration (None stops the page), the form state, the targets, the families, and the loaded target's runs
+    re-read (refresh_runs)."""
     config = load_config()
     if config is None:
         return None
     st.session_state.setdefault("form_id", str(uuid.uuid4()))
     st.session_state.setdefault("errors", {})
     init_form(config["defaults"])
+    refresh_runs()
     return config, load_targets(), load_families()
 
 
@@ -887,10 +912,12 @@ def run_pending_run() -> None:
     # Claim before calling, so a rerun while the API works can't send the attack twice (mirrors run_pending_test).
     st.session_state["pending_run"] = None
     try:
+        # The bookkeeping stays inside the spinner, before its exit: a page switch while the request is in flight
+        # stops this script run at its next element, the spinner clearing itself (#89). The same in every runner.
         with st.spinner("Running the attack… (an adaptive attack can take a few minutes)"):
             remember_result(api_client.run_attack(payload))
-        reload_runs()
-        st.session_state["targets"] = None  # reload the selector's needs_attention cue too (014/FR-062)
+            reload_runs()
+            st.session_state["targets"] = None  # reload the selector's needs_attention cue too (014/FR-062)
     except api_client.ApiError as error:
         st.session_state["run_result"] = None
         st.session_state["run_notice"] = api_message(error)
@@ -925,11 +952,11 @@ def run_pending_resume() -> None:
         return
     st.session_state["pending_resume"] = None
     try:
-        with st.spinner("Resuming…"):
+        with st.spinner("Resuming…"):   # bookkeeping inside the spinner, as in run_pending_run (#89)
             resumed = api_client.resume_run(run_id)
-        remember_result(resumed)   # the card refreshes, never the stale pre-resume state
-        reload_runs()
-        st.session_state["targets"] = None
+            remember_result(resumed)   # the card refreshes, never the stale pre-resume state
+            reload_runs()
+            st.session_state["targets"] = None
     except api_client.ApiError as error:
         st.session_state["resume_stop_notice"] = api_message(error)
     st.rerun()
@@ -941,11 +968,11 @@ def run_pending_stop() -> None:
         return
     st.session_state["pending_stop"] = None
     try:
-        with st.spinner("Stopping…"):
+        with st.spinner("Stopping…"):   # bookkeeping inside the spinner, as in run_pending_run (#89)
             stopped = api_client.stop_run(run_id)
-        remember_result(stopped)   # the card refreshes, never the stale pre-stop state
-        reload_runs()
-        st.session_state["targets"] = None
+            remember_result(stopped)   # the card refreshes, never the stale pre-stop state
+            reload_runs()
+            st.session_state["targets"] = None
     except api_client.ApiError as error:
         st.session_state["resume_stop_notice"] = api_message(error)
     st.rerun()
@@ -963,11 +990,11 @@ def run_pending_decision() -> None:
         return
     st.session_state["pending_decision"] = None
     try:
-        with st.spinner("Deciding…"):
+        with st.spinner("Deciding…"):   # bookkeeping inside the spinner, as in run_pending_run (#89)
             decided = api_client.decide_run(pending["run_id"], pending["turn"], pending["decision"])
-        remember_result(decided)   # the card refreshes to the run's new state, never the stale pause
-        reload_runs()
-        st.session_state["targets"] = None
+            remember_result(decided)   # the card refreshes to the run's new state, never the stale pause
+            reload_runs()
+            st.session_state["targets"] = None
     except api_client.ApiError as error:
         st.session_state["resume_stop_notice"] = api_message(error)
     st.rerun()
@@ -1007,9 +1034,9 @@ def run_pending_replay() -> None:
         return
     st.session_state["pending_replay"] = None
     try:
-        with st.spinner("Replaying…"):
+        with st.spinner("Replaying…"):   # bookkeeping inside the spinner, as in run_pending_run (#89)
             st.session_state["replay_result"] = api_client.replay_run(run_id)
-        reload_runs()
+            reload_runs()
     except api_client.ApiError as error:
         st.session_state["replay_result"] = None
         st.session_state["replay_notice"] = api_message(error)

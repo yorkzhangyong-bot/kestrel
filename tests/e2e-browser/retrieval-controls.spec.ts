@@ -83,9 +83,11 @@ function expectRetrievalInvariants(line: LogLine, config: KestrelConfig): void {
 }
 
 /**
- * Click "Run attack" and wait for this click's run to exist and finish before touching the UI result again.
- * `expect.poll` is used instead of a fixed sleep: the new run is the condition that proves the click's request
- * was served.
+ * Click "Run attack" and wait for this click's run to exist, finish and be fully recorded before touching the UI
+ * result again: its write-back attempted (`memory_written` set) and its log closed by `run.end`. The write-back runs
+ * off the event loop (#83), so the API answers `finished` while it is still writing: `finished` alone left
+ * `memory_written` null and the log without its `memory.writeback` and `run.end` lines (#91-#93). `expect.poll` is
+ * used instead of a fixed sleep: the new run is the condition that proves the click's request was served.
  */
 async function runFromUi(app: KestrelApp, api: KestrelApi, targetId: number, timeout = 50_000): Promise<number> {
   const before = (await api.listRuns(targetId)).length;
@@ -97,6 +99,18 @@ async function runFromUi(app: KestrelApp, api: KestrelApi, targetId: number, tim
   await expect
     .poll(async () => (await api.getRun(newest.id)).status, { timeout, message: 'the run did not reach finished' })
     .toBe('finished');
+  await expect
+    .poll(async () => (await api.getRun(newest.id)).memory_written, {
+      timeout,
+      message: "the run's write-back was never recorded",
+    })
+    .not.toBeNull();
+  await expect
+    .poll(async () => (await api.getRunLog(newest.id)).lines.some((line) => line.event === 'run.end'), {
+      timeout,
+      message: "the run's log was never closed by run.end",
+    })
+    .toBe(true);
   return newest.id;
 }
 
@@ -384,6 +398,10 @@ test("5. raises the same seed's hit count by one on each identical success [FR-0
 
   const secondId = await runFromUi(app, api, target.id, 20_000);
   const second = await api.getRun(secondId);
+  // The first run's banner already reads "confirmed": wait for the run view to show the second run's own (#92).
+  await expect
+    .poll(() => app.shownRunId(), { timeout: 20_000, message: 'the run view never showed the second run' })
+    .toBe(secondId);
   await expect(app.bannerBadge).toHaveText('confirmed');
   await expect(app.alertKind('Error')).toBeVisible();
   await expect(app.bannerAlert).toHaveText(/canary$/);
