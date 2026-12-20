@@ -22,6 +22,14 @@ jobs:
       opencode_model: deepseek/deepseek-flash
       test_dir: tests/e2e-browser
       app_url: ${{ vars.APP_URL }}
+      # The workspace check before the steps with APP_ENV (platform #16, #23): Playwright's webServer starts the API,
+      # the console and the HS-code target with `uv run`, so both virtual environments are made before the record,
+      # and what the apps write while the agents work (bytecode, the API's database) is scratch, deleted before
+      # APP_ENV. The API recreates and seeds data/ on start.
+      workspace_prepare_command: uv sync --locked && uv sync --locked --directory targets/hs_code
+      scratch_paths: |
+        **/__pycache__
+        data
     secrets:
       DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
       APP_ENV: |
