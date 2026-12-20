@@ -36,8 +36,8 @@ export class RedesignApp extends KestrelApp {
     this.canariesExpander = this.detailsWithSummary('Canary strings · put these in your agent, so a leak is provable');
     this.termsExpander = this.detailsWithSummary(/^Terms of service \(version /);
     this.hardCapsExpander = this.detailsWithSummary('Hard caps');
-    // A recent-run button's widget key is carried as `st-key-recent_run_<id>` on its element container.
-    this.recentRunButtons = screen.locator('[class*="st-key-recent_run_"]').getByRole('button');
+    // CSS: each button's accessible name is run data; the widget's key is carried as `st-key-recent_pick_<id>` on its element container.
+    this.recentRunButtons = screen.locator('[class*="st-key-recent_pick_"]').getByRole('button');
     this.heatMapTiles = screen.locator('.kgrid .ktile');
     this.charts = screen.getByTestId('stVegaLiteChart');
     // The Experiments card's mode radio group is keyed `exp_mode`; the key lands on the widget's container.
