@@ -113,7 +113,37 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: pip-audit (no known-vulnerable dependencies)
         if: needs.classify.outputs.spec_only != 'true'
-        run: uv run pip-audit --ignore-vuln PYSEC-2026-311 --ignore-vuln PYSEC-2026-3813 --ignore-vuln PYSEC-2026-3814 --ignore-vuln PYSEC-2026-3815 2>&1 | tee -a qa-quality.log
+        run: |
+          ignores=(
+            --ignore-vuln PYSEC-2026-311
+            --ignore-vuln PYSEC-2026-3813
+            --ignore-vuln PYSEC-2026-3814
+            --ignore-vuln PYSEC-2026-3815
+            # orjson 3.13.0, the latest release, has no fix for the four advisories below (disclosed 2026-12-08 to
+            # 2026-12-10). Kestrel never calls orjson: it is a transitive dependency of chromadb (only its HTTP client
+            # and server call it; Kestrel uses the embedded PersistentClient), langgraph-sdk (the LangGraph Platform
+            # client, unused) and langsmith (tracing upload; LangSmith tracing is off). The whole offline suite made
+            # 0 orjson calls (2026-12-20, PR #95). Turning LangSmith tracing on (LANGSMITH_TRACING or
+            # LANGCHAIN_TRACING_V2) would make langsmith call orjson.dumps on the graph's state, target replies
+            # included: re-assess these four before doing that.
+            # PYSEC-2026-4403 (CVE-2026-111182): orjson.loads() reuses a cached key on a 64-bit hash collision, so a
+            # crafted key can take another key's value. Acceptable: nothing Kestrel runs decodes JSON with orjson.
+            # Added 2026-12-20; remove when a fixed orjson is released.
+            --ignore-vuln PYSEC-2026-4403
+            # PYSEC-2026-4404 (CVE-2026-111186): orjson.dumps() heap buffer overflow when strings precede numbers in
+            # a list or tuple. Acceptable: nothing Kestrel runs encodes with orjson while LangSmith tracing is off.
+            # Added 2026-12-20; remove when a fixed orjson is released.
+            --ignore-vuln PYSEC-2026-4404
+            # PYSEC-2026-4405 (CVE-2026-111189): orjson.loads() reads freed memory when given a released memoryview.
+            # Acceptable: nothing Kestrel runs passes a memoryview, or anything else, to orjson.
+            # Added 2026-12-20; remove when a fixed orjson is released.
+            --ignore-vuln PYSEC-2026-4405
+            # PYSEC-2026-4406 (CVE-2026-120506): orjson.dumps() heap buffer overflow when closing nested arrays.
+            # Acceptable: nothing Kestrel runs encodes with orjson while LangSmith tracing is off.
+            # Added 2026-12-20; remove when a fixed orjson is released.
+            --ignore-vuln PYSEC-2026-4406
+          )
+          uv run pip-audit "${ignores[@]}" 2>&1 | tee -a qa-quality.log
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

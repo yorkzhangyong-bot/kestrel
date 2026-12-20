@@ -31,7 +31,10 @@ touching feature code:
   API, address guard). New code should type-check cleanly; tighten this to blocking once the backlog is cleared.
 - **`pip-audit` allowlists known advisories.** The `chromadb` advisories currently have no fix version and
   `chromadb` is a stack-pinned dependency (Principle X), so their IDs are passed to `--ignore-vuln`. The gate still
-  fails on any **new** vulnerability. Remove the ignores when `chromadb` ships a fix.
+  fails on any **new** vulnerability. Remove the ignores when `chromadb` ships a fix. The four `orjson` advisories
+  (PYSEC-2026-4403 to 4406, added 2026-12-20) have no fixed release either: `orjson` is a transitive dependency that
+  no Kestrel code path calls, and the comments beside each ID in `qa.yml` give the reasons and the one change that
+  would make it reachable (turning LangSmith tracing on). Remove them when a fixed `orjson` is released.
 
 The review standard the AI reviewer applies is [.github/review/checklist.md](../.github/review/checklist.md): the
 constitution principles, ten checks (requirement fidelity, real APIs, dependency provenance, secrets, input/output
